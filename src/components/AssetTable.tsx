@@ -46,6 +46,7 @@ import ImportExport from './ImportExport';
 import api from '../services/api';
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
+const MIN_COL_WIDTH = 50;
 
 interface AssetTableProps {
   globalSearch: string;
@@ -258,8 +259,16 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [colSettingsAnchor, setColSettingsAnchor] = useState<null | HTMLElement>(null);
   const dragColRef = useRef<string | null>(null);
-  const resizeRef = useRef<{ key: string; startX: number; startW: number } | null>(null);
+  const resizeRef = useRef<{ key: string; startX: number; startW: number; neighborKey?: string; startSum?: number; minW?: number; nMin?: number } | null>(null);
   const viewLoadedRef = useRef<boolean>(false);
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  // 各列表头标题的实际渲染宽度（含内边距），作为列宽下限，避免标题换行
+  const [headerMins, setHeaderMins] = useState<Record<string, number>>({});
+  const getEffectiveWidth = (key: string) =>
+    Math.max(
+      columnWidths[key] || ALL_COLUMNS.find((c) => c.key === key)?.width || MIN_COL_WIDTH,
+      headerMins[key] || 0,
+    );
 
   // 从 localStorage 恢复视图配置
   useEffect(() => {
@@ -291,6 +300,34 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
     .filter((c) => c.key !== 'remark' || isSuperAdmin())
     .filter((c) => !hiddenColumns.includes(c.key));
 
+  // 测量各列表头标题宽度（表头已设 nowrap，取内容自然宽度即为列宽下限）
+  useEffect(() => {
+    let alive = true;
+    const measure = () => {
+      if (!alive) return;
+      const ths = tableRef.current?.querySelectorAll<HTMLElement>('thead th[data-col]');
+      if (!ths || ths.length === 0) return;
+      const mins: Record<string, number> = {};
+      ths.forEach((th) => {
+        const key = th.dataset.col;
+        if (!key) return;
+        const label = th.firstElementChild as HTMLElement | null;
+        const cs = getComputedStyle(th);
+        const extra =
+          parseFloat(cs.paddingLeft || '0') + parseFloat(cs.paddingRight || '0') +
+          parseFloat(cs.borderLeftWidth || '0') + parseFloat(cs.borderRightWidth || '0');
+        mins[key] = Math.max(MIN_COL_WIDTH, Math.ceil((label?.offsetWidth || 0) + extra));
+      });
+      setHeaderMins(mins);
+    };
+    const timer = window.setTimeout(measure, 300);
+    document.fonts?.ready.then(() => window.setTimeout(measure, 0));
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [columnOrder, hiddenColumns, loading]);
+
   // 拖拽表头：调整列顺序
   const handleColumnReorder = (fromKey: string, toKey: string) => {
     if (fromKey === toKey) return;
@@ -305,18 +342,44 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
     });
   };
 
-  // 表头边缘拖拽：调整列宽
-  const startResize = (e: React.MouseEvent, key: string, width: number) => {
+  // 表头边缘拖拽：调整列宽（总宽守恒；列宽下限为该列标题宽度，避免标题换行）
+  const startResize = (e: React.MouseEvent, key: string) => {
     e.preventDefault();
     e.stopPropagation();
-    resizeRef.current = { key, startX: e.clientX, startW: width };
+    const idx = visibleColumns.findIndex((c) => c.key === key);
+    const neighbor = visibleColumns[idx + 1] || visibleColumns[idx - 1];
+    const width = getEffectiveWidth(key);
+    const minW = headerMins[key] || MIN_COL_WIDTH;
+    if (neighbor) {
+      resizeRef.current = {
+        key,
+        startX: e.clientX,
+        startW: width,
+        neighborKey: neighbor.key,
+        startSum: width + getEffectiveWidth(neighbor.key),
+        minW,
+        nMin: headerMins[neighbor.key] || MIN_COL_WIDTH,
+      };
+    } else {
+      resizeRef.current = { key, startX: e.clientX, startW: width, minW };
+    }
   };
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       const st = resizeRef.current;
       if (!st) return;
-      const w = Math.max(50, st.startW + e.clientX - st.startX);
-      setColumnWidths((prev) => ({ ...prev, [st.key]: w }));
+      const wMin = st.minW ?? MIN_COL_WIDTH;
+      let w = Math.max(wMin, st.startW + e.clientX - st.startX);
+      if (st.neighborKey !== undefined && st.startSum !== undefined) {
+        const nk: string = st.neighborKey;
+        const nMin = st.nMin ?? MIN_COL_WIDTH;
+        const cap = st.startSum - nMin;
+        if (cap >= wMin) w = Math.min(w, cap);
+        const nw = Math.max(nMin, st.startSum - w);
+        setColumnWidths((prev) => ({ ...prev, [st.key]: w, [nk]: nw }));
+      } else {
+        setColumnWidths((prev) => ({ ...prev, [st.key]: w }));
+      }
     };
     const onUp = () => { resizeRef.current = null; };
     document.addEventListener('mousemove', onMove);
@@ -573,7 +636,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         ) : (
           <>
             <TableContainer>
-              <Table stickyHeader size="small" sx={{ tableLayout: 'fixed' }}>
+              <Table ref={tableRef} stickyHeader size="small" sx={{ tableLayout: 'fixed' }}>
                 <TableHead>
                   <TableRow>
                     <TableCell padding="checkbox" sx={{ width: 42 }}>
@@ -586,6 +649,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                     {visibleColumns.map((col) => (
                       <TableCell
                         key={col.key}
+                        data-col={col.key}
                         draggable
                         onDragStart={() => { dragColRef.current = col.key; }}
                         onDragOver={(e) => e.preventDefault()}
@@ -594,7 +658,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                           if (dragColRef.current) handleColumnReorder(dragColRef.current, col.key);
                           dragColRef.current = null;
                         }}
-                        sx={{ width: columnWidths[col.key] || col.width, minWidth: 50, fontWeight: 600, position: 'relative' }}
+                        sx={{ width: getEffectiveWidth(col.key), minWidth: 50, fontWeight: 600, position: 'relative', whiteSpace: 'nowrap', overflow: 'hidden' }}
                       >
                         {col.sortable ? (
                           <TableSortLabel
@@ -608,7 +672,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                           <span style={{ userSelect: 'none' }}>{col.label}</span>
                         )}
                         <span
-                          onMouseDown={(e) => startResize(e, col.key, columnWidths[col.key] || col.width)}
+                          onMouseDown={(e) => startResize(e, col.key)}
                           onClick={(e) => e.stopPropagation()}
                           title="拖动调整列宽"
                           style={{ position: 'absolute', right: 0, top: 0, height: '100%', width: 7, cursor: 'col-resize', userSelect: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}

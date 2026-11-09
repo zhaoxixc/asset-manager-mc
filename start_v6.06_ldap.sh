@@ -5,4 +5,4 @@ docker run -d \
   --env-file /root/proj/tools/asset-manager-mc/v6.05/server/.env \
   -e PORT=8092 \
   --restart unless-stopped \
-  asset-manager:6.06
+  asset-manager:6.06.1
