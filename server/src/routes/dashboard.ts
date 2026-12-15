@@ -5,6 +5,7 @@ import { Database } from '../database/index.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { MailService } from '../services/mail.service.js';
 import { AuditLogService } from '../services/audit-log.service.js';
+import { AssetOwnerService } from '../services/asset-owner.service.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { roleMiddleware } from '../middleware/role.js';
 import { success, error } from '../utils/response.js';
@@ -37,6 +38,7 @@ export function createDashboardRouter(db: Database): Router {
   const dashboardService = new DashboardService(db);
   const mailService = new MailService(db);
   const auditLogService = new AuditLogService(db);
+  const assetOwners = new AssetOwnerService(db, auditLogService);
 
   router.use(authMiddleware);
 
@@ -53,12 +55,13 @@ export function createDashboardRouter(db: Database): Router {
     const isPrivileged = ['super_admin', 'admin'].includes(req.user?.role || '');
     const rows = dashboardService.getUserRanking(keyword, limit);
     const data = rows.map((r) => {
-      const { user, matchedBy } = dashboardService.resolveUser(r.userName, r.ownerUsername);
+      const { user } = dashboardService.resolveUser(r.userName, r.ownerUsername);
       const email = user ? String(user.email || '') : '';
       return {
         userName: r.userName,
         count: r.count,
         types: r.types,
+        unlinkedCount: r.unlinkedCount,
         matched: !!user,
         hasEmail: !!email,
         emailMasked: email ? maskEmail(email) : '',
@@ -142,7 +145,7 @@ export function createDashboardRouter(db: Database): Router {
   });
 
   /** POST /api/dashboard/associate - 将未关联的使用人手动关联到登录用户 */
-  router.post('/associate', roleMiddleware(['super_admin', 'admin']), (req: Request, res: Response) => {
+  router.post('/associate', roleMiddleware(['super_admin']), (req: Request, res: Response) => {
     const userName = String(req.body.userName || '').trim();
     const username = String(req.body.username || '').trim();
     if (!userName || !username) {
@@ -155,37 +158,12 @@ export function createDashboardRouter(db: Database): Router {
       return;
     }
 
-    // 1. 该使用人名下未关联的资产写入归属用户
-    const countRow = db.get(
-      "SELECT COUNT(*) AS c FROM assets WHERE \"user\" = ? AND (owner_username = '' OR owner_username IS NULL)",
-      [userName]
-    ) as Record<string, unknown>;
-    const updatedAssets = (countRow?.c as number) || 0;
-    if (updatedAssets > 0) {
-      db.run(
-        "UPDATE assets SET owner_username = ?, updated_at = ? WHERE \"user\" = ? AND (owner_username = '' OR owner_username IS NULL)",
-        [username, dayjs().format('YYYY-MM-DD HH:mm:ss'), userName]
-      );
-    }
-
-    // 2. 所选用户没有中文姓名时，自动把使用人名写入（后续同名登记可自动匹配）
-    let cnNameSet = false;
-    if (!user.cn_name) {
-      db.run('UPDATE users SET cn_name = ?, updated_at = ? WHERE id = ?', [userName, dayjs().format('YYYY-MM-DD HH:mm:ss'), user.id]);
-      cnNameSet = true;
-    }
-    db.scheduleSave();
-
     const senderId = req.user?.userId || '';
     const senderName = req.user?.username || '';
     const ip = req.clientIp || req.ip || req.socket.remoteAddress || 'unknown';
-    auditLogService.create({
-      userId: senderId, username: senderName, action: '使用人关联', resource: 'dashboard',
-      detail: `使用人「${userName}」关联到用户 ${username}，更新资产 ${updatedAssets} 台${cnNameSet ? `，并写入中文姓名「${userName}」` : ''}`,
-      ip,
-    });
-
-    res.json(success({ updatedAssets, cnNameSet }, `关联成功：更新 ${updatedAssets} 台设备${cnNameSet ? '，已写入中文姓名' : ''}`));
+    const result = assetOwners.associate(assetOwners.preview(userName, username),
+      { userId: senderId, username: senderName, ip }, !user.cn_name);
+    res.json(success(result, `关联成功：更新 ${result.updatedAssets} 台设备${result.cnNameSet ? '，已写入中文姓名' : ''}`));
   });
 
   return router;

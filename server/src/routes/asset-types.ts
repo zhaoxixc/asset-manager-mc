@@ -4,6 +4,7 @@ import { AssetTypeService } from '../services/asset-type.service.js';
 import { AuditLogService } from '../services/audit-log.service.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { success, error } from '../utils/response.js';
+import { registerCatalogReorder } from './catalog-order.js';
 
 export function createAssetTypeRouter(db: Database): Router {
   const router = Router();
@@ -11,6 +12,7 @@ export function createAssetTypeRouter(db: Database): Router {
   const assetTypeService = new AssetTypeService(db, auditLogService);
 
   router.use(authMiddleware);
+  registerCatalogReorder(router, db, 'asset_types', () => assetTypeService.listWithCount());
 
   /** GET /api/asset-types - 资产类型列表（含资产数量） */
   router.get('/', (_req: Request, res: Response) => {

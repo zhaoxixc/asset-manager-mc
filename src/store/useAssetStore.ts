@@ -28,7 +28,7 @@ interface AssetState {
   /** 新增资产 */
   addAsset: (data: AssetFormData) => Promise<boolean>;
   /** 更新资产 */
-  updateAsset: (id: string, data: AssetFormData) => Promise<boolean>;
+  updateAsset: (id: string, data: Partial<AssetFormData>) => Promise<boolean>;
   /** 删除单个资产 */
   deleteAsset: (id: string) => Promise<boolean>;
   /** 批量删除资产 */
@@ -41,6 +41,8 @@ interface AssetState {
 
 /** 默认筛选条件（从 types 重新导出） */
 export { defaultFilter } from '../types';
+
+let latestListRequest = 0;
 
 /** 资产Store */
 const useAssetStore = create<AssetState>()((set, get) => ({
@@ -55,6 +57,7 @@ const useAssetStore = create<AssetState>()((set, get) => ({
 
   /** 获取资产列表（服务端分页） */
   fetchAssets: async (filter?: Partial<FilterCondition>, page?: number, pageSize?: number) => {
+    const request = ++latestListRequest;
     const f = filter ?? get().currentFilter;
     const p = page ?? get().currentPage;
     const ps = pageSize ?? get().currentPageSize;
@@ -71,9 +74,11 @@ const useAssetStore = create<AssetState>()((set, get) => ({
       if (f.sortOrder) params.sortOrder = f.sortOrder;
 
       const res = await api.get('/assets', { params });
+      if (request !== latestListRequest) return;
       const data = res.data.data;
       set({ assets: data.items, total: data.total, loading: false });
     } catch (err: unknown) {
+      if (request !== latestListRequest) return;
       const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || '获取资产列表失败';
       set({ loading: false, error: message });
     }
@@ -101,14 +106,10 @@ const useAssetStore = create<AssetState>()((set, get) => ({
   },
 
   /** 更新资产 */
-  updateAsset: async (id: string, data: AssetFormData) => {
-    try {
-      await api.put(`/assets/${id}`, data);
-      await get().fetchAssets();
-      return true;
-    } catch {
-      return false;
-    }
+  updateAsset: async (id: string, data: Partial<AssetFormData>) => {
+    await api.put(`/assets/${id}`, data);
+    await get().fetchAssets();
+    return true;
   },
 
   /** 删除单条 */

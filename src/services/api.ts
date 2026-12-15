@@ -44,6 +44,7 @@ api.interceptors.response.use(
     return response;
   },
   async (error: AxiosError<{ code?: number; message?: string }>) => {
+    if (axios.isCancel(error)) return Promise.reject(error);
     const status = error.response?.status;
     const code = error.response?.data?.code;
 

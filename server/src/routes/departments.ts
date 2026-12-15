@@ -4,6 +4,7 @@ import { DepartmentService } from '../services/department.service.js';
 import { AuditLogService } from '../services/audit-log.service.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { success, error } from '../utils/response.js';
+import { registerCatalogReorder } from './catalog-order.js';
 
 export function createDepartmentRouter(db: Database): Router {
   const router = Router();
@@ -11,6 +12,7 @@ export function createDepartmentRouter(db: Database): Router {
   const deptService = new DepartmentService(db, auditLogService);
 
   router.use(authMiddleware);
+  registerCatalogReorder(router, db, 'departments', () => deptService.listWithCount());
 
   /** GET /api/departments - 部门列表（含资产数量） */
   router.get('/', (_req: Request, res: Response) => {

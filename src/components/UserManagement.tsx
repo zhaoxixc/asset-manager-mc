@@ -10,6 +10,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TableSortLabel,
   IconButton,
   Button,
   Dialog,
@@ -33,10 +34,12 @@ import {
   Person as PersonIcon,
   Sync as SyncIcon,
   Search as SearchIcon,
+  UnfoldMore as SortIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import useAuthStore from '../store/useAuthStore';
 import PaginationFooter from './PaginationFooter';
+import UserAssetAssociationDialog from './UserAssetAssociationDialog';
 import { Role, UserStatus, roleLabels, User } from '../types';
 
 /** 角色颜色映射 */
@@ -51,6 +54,30 @@ const statusColorMap: Record<string, { bg: string; color: string }> = {
   [UserStatus.ACTIVE]: { bg: '#e6f4ea', color: '#34a853' },
   [UserStatus.DISABLED]: { bg: '#fce8e6', color: '#ea4335' },
 };
+
+const userColumns = [
+  { key: 'username', label: '用户名' },
+  { key: 'realName', label: '真实姓名' },
+  { key: 'cnName', label: '中文姓名' },
+  { key: 'email', label: '邮箱' },
+  { key: 'role', label: '角色', align: 'center' },
+  { key: 'status', label: '状态', align: 'center' },
+  { key: 'createdAt', label: '创建时间' },
+] as const satisfies readonly { key: keyof User; label: string; align?: 'center' }[];
+type UserSort = { key: (typeof userColumns)[number]['key']; direction: 'asc' | 'desc' };
+
+const userCollator = new Intl.Collator('zh-CN', { sensitivity: 'base', numeric: true });
+const roleOrder = { [Role.SUPER_ADMIN]: 0, [Role.ADMIN]: 1, [Role.USER]: 2 };
+
+function compareUsers(a: User, b: User, { key, direction }: UserSort) {
+  const x = a[key]?.trim() || '';
+  const y = b[key]?.trim() || '';
+  if ((x === '') !== (y === '')) return x ? -1 : 1;
+  const result = key === 'role' ? roleOrder[a.role] - roleOrder[b.role] :
+    key === 'status' ? Number(b.status === UserStatus.ACTIVE) - Number(a.status === UserStatus.ACTIVE) :
+    userCollator.compare(x, y);
+  return (direction === 'asc' ? result : -result) || userCollator.compare(a.username, b.username);
+}
 
 interface UserManagementProps {
   globalSearch: string;
@@ -67,10 +94,12 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [page, setPage] = useState<number>(0);
   const [rowsPerPage, setRowsPerPage] = useState<number>(20);
+  const [sort, setSort] = useState<UserSort | null>(null);
 
   // 对话框状态
   const [dialogOpen, setDialogOpen] = useState<boolean>(false);
   const [editingUserId, setEditingUserId] = useState<string>('');
+  const [associationUserId, setAssociationUserId] = useState<string | null>(null);
   const [formUsername, setFormUsername] = useState<string>('');
   const [formRealName, setFormRealName] = useState<string>('');
   const [formCnName, setFormCnName] = useState<string>('');
@@ -95,8 +124,11 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
 
   // 加载用户列表
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    if (!isSuperAdmin()) return;
+    void fetchUsers();
+    const interval = window.setInterval(fetchUsers, 30_000);
+    return () => window.clearInterval(interval);
+  }, [isSuperAdmin, currentUser?.role]);
 
   // 响应顶栏全局搜索
   useEffect(() => {
@@ -104,13 +136,14 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
     setPage(0);
   }, [globalSearch]);
 
-  // 搜索过滤（用户名/真实姓名/邮箱）
+  // 先筛选和排序，再分页。
   const keyword = searchKeyword.trim().toLowerCase();
   const filtered = keyword
-    ? users.filter((u) => [u.username, u.realName, u.email].some((f) => (f || '').toLowerCase().includes(keyword)))
+    ? users.filter((u) => [u.username, u.realName, u.cnName, u.email].some((f) => (f || '').toLowerCase().includes(keyword)))
     : users;
   const safePage = Math.min(page, Math.max(0, Math.ceil(filtered.length / rowsPerPage) - 1));
-  const pagedUsers = filtered.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
+  const sortedUsers = sort ? [...filtered].sort((a, b) => compareUsers(a, b, sort)) : filtered;
+  const pagedUsers = sortedUsers.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
 
   const fetchUsers = async () => {
     try {
@@ -173,7 +206,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
     setFormEmail(user.email || '');
     setFormPassword('');
     setFormRole(user.role);
-    setFormStatus(user.status);
+    setFormStatus(user.configuredStatus ?? user.status);
     setFormErrors({});
     setDialogOpen(true);
   };
@@ -252,7 +285,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
           role: formRole,
           status: formStatus,
         };
-        if (formPassword) updates.password = formPassword;
+        if (formPassword && !editingLdapUser) updates.password = formPassword;
         await api.put(`/users/${editingUserId}`, updates);
         setSnackbar({ open: true, message: '用户更新成功', severity: 'success' });
       } else {
@@ -279,6 +312,11 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
     }
   };
 
+  const editingUser = users.find((user) => user.id === editingUserId);
+  const editingLdapUser = editingUser?.authSource === 'ldap';
+  const canAssociate = editingUser?.status === UserStatus.ACTIVE && !!formCnName.trim() &&
+    formCnName.trim() === editingUser.cnName?.trim();
+
   return (
     <Box>
       {/* 工具栏 */}
@@ -290,7 +328,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
             <TextField
               size="small"
-              placeholder="搜索用户名/姓名/邮箱"
+              placeholder="搜索用户名、真实姓名、中文姓名或邮箱"
               value={searchKeyword}
               onChange={(e) => { setSearchKeyword(e.target.value); setPage(0); }}
               InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>) }}
@@ -322,13 +360,23 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 600 }}>用户名</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>真实姓名</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>中文姓名</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>邮箱</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }} align="center">角色</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }} align="center">状态</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>创建时间</TableCell>
+                  {userColumns.map(({ key, label, ...column }) => {
+                    const active = sort?.key === key;
+                    return (
+                      <TableCell key={key} scope="col" sortDirection={active ? sort.direction : false}
+                        align={'align' in column ? column.align : 'left'} sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        <TableSortLabel active={active} direction={active ? sort.direction : 'asc'}
+                          IconComponent={active ? undefined : SortIcon}
+                          onClick={() => {
+                            setSort((previous) => ({ key, direction: previous?.key === key && previous.direction === 'asc' ? 'desc' : 'asc' }));
+                            setPage(0);
+                          }}
+                          sx={{ '& .MuiTableSortLabel-icon': { fontSize: 14, mx: .25, opacity: active ? 1 : .5 } }}>
+                          {label}
+                        </TableSortLabel>
+                      </TableCell>
+                    );
+                  })}
                   <TableCell sx={{ fontWeight: 600 }} align="center">操作</TableCell>
                 </TableRow>
               </TableHead>
@@ -338,6 +386,8 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
                     const rc = roleColorMap[user.role] || { bg: '#f5f5f5', color: '#757575' };
                     const sc = statusColorMap[user.status] || { bg: '#f5f5f5', color: '#757575' };
                     const isSelf = user.id === currentUser?.id;
+                    const associationHint = user.status !== UserStatus.ACTIVE ? '请先启用账号' :
+                      !user.cnName?.trim() ? '请先编辑用户并保存中文姓名' : '';
                     return (
                       <TableRow key={user.id} hover>
                         <TableCell>
@@ -363,11 +413,21 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
                           <Chip label={roleLabels[user.role as Role]} size="small" sx={{ bgcolor: rc.bg, color: rc.color, fontWeight: 600, fontSize: '0.75rem' }} />
                         </TableCell>
                         <TableCell align="center">
-                          <Chip label={user.status === UserStatus.ACTIVE ? '启用' : '禁用'} size="small" sx={{ bgcolor: sc.bg, color: sc.color, fontWeight: 600, fontSize: '0.75rem' }} />
+                           <Tooltip title={user.ldapOutOfScope ? '不在 LDAP 搜索范围内' : ''}>
+                             <Chip label={user.status === UserStatus.ACTIVE ? '启用' : '禁用'} size="small" sx={{ bgcolor: sc.bg, color: sc.color, fontWeight: 600, fontSize: '0.75rem' }} />
+                           </Tooltip>
                         </TableCell>
                         <TableCell>{user.createdAt}</TableCell>
                         <TableCell align="center">
                           <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.5 }}>
+                            <Tooltip title={associationHint || '关联已有资产'}>
+                              <span>
+                                <Button size="small" disabled={!!associationHint} sx={{ minWidth: 0, whiteSpace: 'nowrap' }}
+                                  onClick={() => setAssociationUserId(user.id)}>
+                                  关联
+                                </Button>
+                              </span>
+                            </Tooltip>
                             <Tooltip title="编辑"><IconButton size="small" color="primary" onClick={() => handleEdit(user)}><EditIcon fontSize="small" /></IconButton></Tooltip>
                             <Tooltip title={user.authSource === 'ldap' ? 'LDAP账号密码由统一认证管理' : '重置密码'}>
                               <span><IconButton size="small" color="warning" disabled={user.authSource === 'ldap'} onClick={() => handleResetPassword(user.id)}><LockIcon fontSize="small" /></IconButton></span>
@@ -410,10 +470,22 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
             label="中文姓名（使用人名）"
             value={formCnName}
             onChange={(e) => setFormCnName(e.target.value)}
-            helperText="用于与资产登记的使用人关联，LDAP同步不会覆盖"
+            helperText="用于匹配资产使用人，LDAP 同步不会覆盖。保存姓名不会自动绑定已有资产。"
             size="small"
             sx={{ mb: 2 }}
           />
+          {editingUser && (
+            <Box sx={{ mb: 2 }}>
+              <Button size="small" variant="outlined" disabled={!canAssociate} onClick={() => setAssociationUserId(editingUser.id)}>
+                关联已有资产
+              </Button>
+              {!canAssociate && (
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                  请先启用账号并保存中文姓名，再打开编辑窗口进行关联。
+                </Typography>
+              )}
+            </Box>
+          )}
           <TextField
             fullWidth
             label="邮箱"
@@ -425,7 +497,11 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
             size="small"
             sx={{ mb: 2 }}
           />
-          <TextField fullWidth label={editingUserId ? '新密码（留空则不修改）' : '密码'} type="password" value={formPassword} onChange={(e) => { setFormPassword(e.target.value); setFormErrors((prev) => ({ ...prev, password: '' })); }} error={!!formErrors.password} helperText={formErrors.password} size="small" sx={{ mb: 2 }} />
+          {editingLdapUser ? (
+            <Alert severity="info" sx={{ mb: 2 }}>LDAP 密码由域控管理。</Alert>
+          ) : (
+            <TextField fullWidth label={editingUserId ? '新密码（留空则不修改）' : '密码'} type="password" value={formPassword} onChange={(e) => { setFormPassword(e.target.value); setFormErrors((prev) => ({ ...prev, password: '' })); }} error={!!formErrors.password} helperText={formErrors.password} size="small" sx={{ mb: 2 }} />
+          )}
           <TextField fullWidth select label="角色" value={formRole} onChange={(e) => setFormRole(e.target.value as Role)} size="small" sx={{ mb: 2 }} disabled={editingUserId === currentUser?.id} helperText={editingUserId === currentUser?.id ? '不能修改自己的角色' : ''}>
             {Object.entries(roleLabels).map(([value, label]) => (<MenuItem key={value} value={value}>{label}</MenuItem>))}
           </TextField>
@@ -439,6 +515,16 @@ const UserManagement: React.FC<UserManagementProps> = ({ globalSearch }) => {
           <Button variant="contained" onClick={handleSubmit} sx={{ textTransform: 'none' }}>{editingUserId ? '保存' : '确认新增'}</Button>
         </DialogActions>
       </Dialog>
+      {associationUserId && (
+        <UserAssetAssociationDialog
+          userId={associationUserId}
+          onClose={() => setAssociationUserId(null)}
+          onAssociated={(message) => {
+            setAssociationUserId(null);
+            setSnackbar({ open: true, message, severity: 'success' });
+          }}
+        />
+      )}
 
       {/* 重置密码对话框 */}
       <Dialog open={resetDialogOpen} onClose={() => setResetDialogOpen(false)} maxWidth="xs" fullWidth>

@@ -21,9 +21,12 @@ import {
   Checkbox,
   Tooltip,
   CircularProgress,
+  LinearProgress,
   Popover,
   FormControlLabel,
   Divider,
+  Snackbar,
+  Alert,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -35,6 +38,11 @@ import {
   FileUpload as ImportIcon,
   Refresh as RefreshIcon,
   ViewColumn as ViewColumnIcon,
+  UnfoldMore as SortIcon,
+  QrCode2 as QrCodeIcon,
+  AssignmentIndOutlined as TransferIcon,
+  ChevronLeft as MoveLeftIcon,
+  ChevronRight as MoveRightIcon,
 } from '@mui/icons-material';
 import useAssetStore from '../store/useAssetStore';
 import useDeptStore from '../store/useDeptStore';
@@ -43,10 +51,41 @@ import { Asset, FilterCondition, defaultFilter, AssetStatusItem } from '../types
 import AssetForm from './AssetForm';
 import AssetDetail from './AssetDetail';
 import ImportExport from './ImportExport';
+import AssetQrDialog from './AssetQrDialog';
+import AssetTransferDialog from './AssetTransferDialog';
 import api from '../services/api';
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
 const MIN_COL_WIDTH = 50;
+const CHECKBOX_COLUMN_WIDTH = 42;
+const ACTION_COLUMN_WIDTH = 228;
+const COLUMN_VIEW_KEY = 'asset-table-view-v2';
+const MAC_COLUMN_KEYS = new Set(['wiredMacs', 'wirelessMacs']);
+const CELL_PADDING = 12;
+const widthForCharacters = (count: number, characterWidth = 14) => count * characterWidth + CELL_PADDING * 2;
+const ASSET_CODE_WIDTH = widthForCharacters('MC-BJMC2104001'.length, 8);
+const MAC_WIDTH = widthForCharacters('D0:8E:79:1B:D2:0A'.length, 8);
+
+interface ColumnDef {
+  key: string;
+  label: string;
+  width: number;
+  sortable?: boolean;
+}
+
+const ALL_COLUMNS: ColumnDef[] = [
+  { key: 'assetCode', label: '资产编号', width: ASSET_CODE_WIDTH, sortable: true },
+  { key: 'name', label: '资产名称', width: widthForCharacters(5), sortable: true },
+  { key: 'type', label: '类型', width: widthForCharacters(6), sortable: true },
+  { key: 'department', label: '部门', width: widthForCharacters(8), sortable: true },
+  { key: 'user', label: '使用人', width: widthForCharacters(4), sortable: true },
+  { key: 'status', label: '状态', width: 70, sortable: true },
+  { key: 'location', label: '位置', width: widthForCharacters(6), sortable: true },
+  { key: 'wiredMacs', label: '有线 MAC', width: MAC_WIDTH, sortable: true },
+  { key: 'wirelessMacs', label: '无线 MAC', width: MAC_WIDTH, sortable: true },
+  { key: 'hostnames', label: '主机名', width: 112 },
+  { key: 'remark', label: '备注', width: 140 },
+];
 
 interface AssetTableProps {
   globalSearch: string;
@@ -64,12 +103,12 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   const loading = useAssetStore((s) => s.loading);
   const currentUser = useAuthStore((s) => s.currentUser);
   const { hasPermission, isSuperAdmin } = useAuthStore();
-  /** 详情查看（含备注）仅管理员及以上；普通用户禁止点击查看按钮 */
-  const canViewDetail = currentUser?.role === 'super_admin' || currentUser?.role === 'admin';
+  const canViewRemark = currentUser?.role === 'super_admin' || currentUser?.role === 'admin';
   const canCreate = hasPermission('create');
   const canEdit = hasPermission('edit');
   const canDelete = hasPermission('delete');
   const canImport = hasPermission('import');
+  const canDirectTransfer = isSuperAdmin();
 
   const [assetStatuses, setAssetStatuses] = useState<AssetStatusItem[]>([]);
   const [assetTypes, setAssetTypes] = useState<{ id: string; name: string }[]>([]);
@@ -86,12 +125,21 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   const [showFilter, setShowFilter] = useState<boolean>(false);
 
   const [selected, setSelected] = useState<string[]>([]);
+  const selectedAssets = assets.filter((asset) => selected.includes(asset.id));
 
   const [formOpen, setFormOpen] = useState<boolean>(false);
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
   const [detailOpen, setDetailOpen] = useState<boolean>(false);
   const [viewingAsset, setViewingAsset] = useState<Asset | null>(null);
   const [importExportOpen, setImportExportOpen] = useState<boolean>(false);
+  const [qrAssets, setQrAssets] = useState<Asset[] | null>(null);
+  const [transferAsset, setTransferAsset] = useState<Asset | null>(null);
+  const [transferMessage, setTransferMessage] = useState('');
+  const [macPreview, setMacPreview] = useState<{ anchor: HTMLElement; label: string; addresses: string[] } | null>(null);
+
+  useEffect(() => {
+    setMacPreview((preview) => preview?.anchor.isConnected ? preview : null);
+  }, [assets]);
 
   const [searchKeyword, setSearchKeyword] = useState<string>(filter.keyword || '');
 
@@ -111,11 +159,8 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
 
   const fetchAllLocations = useCallback(async () => {
     try {
-      const res = await api.get('/assets/export');
-      const allAssets = (res.data.data || []) as Asset[];
-      const locations = [...new Set(allAssets.map((a) => a.location).filter(Boolean))];
-      locations.sort();
-      setAllLocations(locations);
+      const res = await api.get('/asset-locations/options');
+      setAllLocations(res.data.data || []);
     } catch {
       setAllLocations([]);
     }
@@ -186,10 +231,13 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
       sortBy: columnId,
       sortOrder: prev.sortBy === columnId && prev.sortOrder === 'asc' ? 'desc' : 'asc',
     }));
+    setPage(0);
+    setPageJump('');
+    setSelected([]);
   };
 
   const handleSelectAll = () => {
-    if (selected.length === assets.length) {
+    if (selectedAssets.length === assets.length) {
       setSelected([]);
     } else {
       setSelected(assets.map((a) => a.id));
@@ -203,9 +251,9 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   };
 
   const handleBatchDelete = async () => {
-    if (selected.length === 0) return;
-    if (window.confirm(`确定要删除选中的 ${selected.length} 条资产吗？`)) {
-      await batchDeleteAssets(selected);
+    if (selectedAssets.length === 0) return;
+    if (window.confirm(`确定要删除选中的 ${selectedAssets.length} 条资产吗？`)) {
+      await batchDeleteAssets(selectedAssets.map(({ id }) => id));
       setSelected([]);
     }
   };
@@ -231,27 +279,19 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
     }
   };
 
+  const getTransferBlockReason = (asset: Asset) => {
+    if (!asset.linkedOwnerUsername) {
+      return asset.user?.trim() ? '当前使用人尚未关联登录账号' : '资产尚未设置使用人';
+    }
+    if (canDirectTransfer) return '';
+    if (asset.linkedOwnerUsername !== currentUser?.username) return '只能申请转交自己名下的资产';
+    return asset.transferPending ? '已有转交申请正在等待审批' : '';
+  };
+
   const handleRefresh = () => {
     fetchAssets(filter, page + 1, rowsPerPage);
     fetchAllLocations();
   };
-
-  /** 可配置的数据列（勾选框与操作列固定，不参与配置）；备注列仅超级管理员可见 */
-  interface ColumnDef { key: string; label: string; width: number; sortable?: boolean }
-  const ALL_COLUMNS: ColumnDef[] = [
-    { key: 'assetCode', label: '资产编号', width: 130, sortable: true },
-    { key: 'name', label: '资产名称', width: 120, sortable: true },
-    { key: 'type', label: '类型', width: 75, sortable: true },
-    { key: 'department', label: '部门', width: 80, sortable: true },
-    { key: 'user', label: '使用人', width: 70, sortable: true },
-    { key: 'status', label: '状态', width: 70, sortable: true },
-    { key: 'location', label: '位置', width: 85, sortable: true },
-    { key: 'wiredMacs', label: '有线MAC', width: 110, sortable: true },
-    { key: 'wirelessMacs', label: '无线MAC', width: 110, sortable: true },
-    { key: 'hostnames', label: '主机名', width: 90 },
-    { key: 'remark', label: '备注', width: 140 },
-  ];
-  const COLUMN_VIEW_KEY = 'asset-table-view-v2';
 
   // 列视图配置状态：顺序 / 隐藏 / 宽度（按浏览器 localStorage 持久化）
   const [columnOrder, setColumnOrder] = useState<string[]>(ALL_COLUMNS.map((c) => c.key));
@@ -260,15 +300,13 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   const [colSettingsAnchor, setColSettingsAnchor] = useState<null | HTMLElement>(null);
   const dragColRef = useRef<string | null>(null);
   const resizeRef = useRef<{ key: string; startX: number; startW: number; neighborKey?: string; startSum?: number; minW?: number; nMin?: number } | null>(null);
-  const viewLoadedRef = useRef<boolean>(false);
+  const [viewLoaded, setViewLoaded] = useState(false);
   const tableRef = useRef<HTMLTableElement | null>(null);
+  const showTable = !loading || assets.length > 0;
   // 各列表头标题的实际渲染宽度（含内边距），作为列宽下限，避免标题换行
   const [headerMins, setHeaderMins] = useState<Record<string, number>>({});
-  const getEffectiveWidth = (key: string) =>
-    Math.max(
-      columnWidths[key] || ALL_COLUMNS.find((c) => c.key === key)?.width || MIN_COL_WIDTH,
-      headerMins[key] || 0,
-    );
+  const getEffectiveWidth = (column: ColumnDef) =>
+    Math.max(columnWidths[column.key] || column.width, headerMins[column.key] || 0);
 
   // 从 localStorage 恢复视图配置
   useEffect(() => {
@@ -277,28 +315,37 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
       if (raw) {
         const saved = JSON.parse(raw);
         if (Array.isArray(saved.order) && saved.order.length > 0) {
-          setColumnOrder(saved.order.filter((k: string) => ALL_COLUMNS.some((c) => c.key === k)));
+          const keys = ALL_COLUMNS.map((column) => column.key);
+          const order = saved.order.filter((key: string) => keys.includes(key));
+          setColumnOrder([...new Set<string>([...order, ...keys])]);
         }
         if (Array.isArray(saved.hidden)) setHiddenColumns(saved.hidden.filter((k: string) => ALL_COLUMNS.some((c) => c.key === k)));
-        if (saved.widths && typeof saved.widths === 'object') setColumnWidths(saved.widths);
+        if (saved.widths && typeof saved.widths === 'object') {
+          const widths = Object.fromEntries(ALL_COLUMNS
+            .filter((column) => Number.isFinite(saved.widths[column.key]) && saved.widths[column.key] > 0)
+            .map((column) => [column.key, saved.widths[column.key]]));
+          setColumnWidths(widths);
+        }
       }
     } catch { /* 忽略损坏的本地数据 */ }
-    viewLoadedRef.current = true;
+    setViewLoaded(true);
   }, []);
 
   // 视图变化时持久化（非超管强制隐藏备注列）
   useEffect(() => {
-    if (!viewLoadedRef.current) return;
+    if (!viewLoaded) return;
     const effHidden = isSuperAdmin() ? hiddenColumns : Array.from(new Set([...hiddenColumns, 'remark']));
     localStorage.setItem(COLUMN_VIEW_KEY, JSON.stringify({ order: columnOrder, hidden: effHidden, widths: columnWidths }));
-  }, [columnOrder, hiddenColumns, columnWidths, isSuperAdmin]);
+  }, [columnOrder, hiddenColumns, columnWidths, isSuperAdmin, viewLoaded]);
 
   // 最终渲染的可见列（顺序 + 隐藏 + 权限过滤）
-  const visibleColumns = columnOrder
+  const configurableColumns = columnOrder
     .map((key) => ALL_COLUMNS.find((c) => c.key === key))
     .filter((c): c is ColumnDef => !!c)
-    .filter((c) => c.key !== 'remark' || isSuperAdmin())
-    .filter((c) => !hiddenColumns.includes(c.key));
+    .filter((c) => c.key !== 'remark' || canDirectTransfer);
+  const visibleColumns = configurableColumns.filter((c) => !hiddenColumns.includes(c.key));
+  const columnLayout = Object.fromEntries(visibleColumns.map((column) => [column.key, getEffectiveWidth(column)]));
+  const tableWidth = Object.values(columnLayout).reduce((width, value) => width + value, CHECKBOX_COLUMN_WIDTH + ACTION_COLUMN_WIDTH);
 
   // 测量各列表头标题宽度（表头已设 nowrap，取内容自然宽度即为列宽下限）
   useEffect(() => {
@@ -343,12 +390,13 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   };
 
   // 表头边缘拖拽：调整列宽（总宽守恒；列宽下限为该列标题宽度，避免标题换行）
-  const startResize = (e: React.MouseEvent, key: string) => {
+  const startResize = (e: React.MouseEvent, column: ColumnDef) => {
     e.preventDefault();
     e.stopPropagation();
-    const idx = visibleColumns.findIndex((c) => c.key === key);
+    const key = column.key;
+    const idx = visibleColumns.indexOf(column);
     const neighbor = visibleColumns[idx + 1] || visibleColumns[idx - 1];
-    const width = getEffectiveWidth(key);
+    const width = columnLayout[key];
     const minW = headerMins[key] || MIN_COL_WIDTH;
     if (neighbor) {
       resizeRef.current = {
@@ -356,7 +404,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         startX: e.clientX,
         startW: width,
         neighborKey: neighbor.key,
-        startSum: width + getEffectiveWidth(neighbor.key),
+        startSum: width + columnLayout[neighbor.key],
         minW,
         nMin: headerMins[neighbor.key] || MIN_COL_WIDTH,
       };
@@ -400,25 +448,57 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
     setColumnWidths({});
   };
 
+  const renderMacAddresses = (addresses: string[] | undefined, label: string) => {
+    if (!addresses?.length) return '—';
+    return (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        <Typography variant="caption" noWrap title={addresses[0]} sx={{ minWidth: 0, fontFamily: 'monospace' }}>
+          {addresses[0]}
+        </Typography>
+        {addresses.length > 1 && (
+          <Button
+            size="small"
+            aria-label={`查看全部 ${addresses.length} 个${label}地址`}
+            aria-haspopup="dialog"
+            onClick={(event) => setMacPreview({ anchor: event.currentTarget, label, addresses })}
+            sx={{ minWidth: 0, flexShrink: 0, px: 0.5, py: 0, bgcolor: 'action.hover', fontSize: '0.7rem' }}
+          >
+            +{addresses.length - 1}
+          </Button>
+        )}
+      </Box>
+    );
+  };
+
   /** 按列 key 渲染单元格内容 */
   const renderCellContent = (key: string, asset: Asset) => {
     switch (key) {
       case 'assetCode':
-        return <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{asset.assetCode}</Typography>;
+        return (
+          <Typography component="button" type="button" variant="body2" noWrap title={asset.assetCode}
+            aria-label={`查看资产 ${asset.assetCode} 的详情`} onClick={() => handleView(asset)}
+            sx={{
+              display: 'block', maxWidth: '100%', p: 0, border: 0, bgcolor: 'transparent', textAlign: 'left',
+              fontFamily: 'monospace', fontSize: '0.8rem', fontWeight: 600, color: 'primary.main', cursor: 'pointer',
+              '&:hover, &:focus-visible': { textDecoration: 'underline' },
+            }}>
+            {asset.assetCode}
+          </Typography>
+        );
       case 'name':
-        return <Typography variant="body2" sx={{ fontWeight: 500 }}>{asset.name}</Typography>;
+        return <Typography variant="body2" noWrap title={asset.name} sx={{ fontWeight: 600 }}>{asset.name}</Typography>;
       case 'type':
-        return asset.type;
+        return <Typography variant="body2" noWrap title={asset.type}>{asset.type || '—'}</Typography>;
       case 'department':
-        return asset.department || '-';
+        return <Typography variant="body2" noWrap title={asset.department}>{asset.department || '—'}</Typography>;
       case 'user':
-        return asset.user || '-';
+        return <Typography variant="body2" noWrap title={asset.user}>{asset.user || '—'}</Typography>;
       case 'status': {
         const sc = getStatusColor(asset.status);
         return <Chip label={asset.status} size="small" sx={{ bgcolor: sc.bg, color: sc.color, fontWeight: 600, fontSize: '0.75rem' }} />;
       }
       case 'location':
-        return asset.location || '-';
+        return <Typography variant="body2" noWrap title={asset.location}>{asset.location || '—'}</Typography>;
       case 'remark':
         return asset.remark ? (
           <Tooltip title={asset.remark}>
@@ -426,17 +506,9 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
           </Tooltip>
         ) : '-';
       case 'wiredMacs':
-        return Array.isArray(asset.wiredMacs) && asset.wiredMacs.length > 0
-          ? asset.wiredMacs.map((m: string, i: number) => (
-              <Typography key={i} variant="caption" sx={{ display: 'block', fontFamily: 'monospace', fontSize: '0.7rem', lineHeight: 1.4 }}>{m}</Typography>
-            ))
-          : '-';
+        return renderMacAddresses(asset.wiredMacs, '有线 MAC');
       case 'wirelessMacs':
-        return Array.isArray(asset.wirelessMacs) && asset.wirelessMacs.length > 0
-          ? asset.wirelessMacs.map((m: string, i: number) => (
-              <Typography key={i} variant="caption" sx={{ display: 'block', fontFamily: 'monospace', fontSize: '0.7rem', lineHeight: 1.4 }}>{m}</Typography>
-            ))
-          : '-';
+        return renderMacAddresses(asset.wirelessMacs, '无线 MAC');
       case 'hostnames':
         return Array.isArray(asset.hostnames) && asset.hostnames.length > 0
           ? asset.hostnames.map((h: string, i: number) => (
@@ -449,8 +521,8 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   };
 
   return (
-    <Box>
-      <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, mb: 2 }}>
+    <Box sx={{ height: '100%', minHeight: 320, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+      <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, mb: 2, flexShrink: 0 }}>
         <Toolbar sx={{ px: 2, gap: 1.5, flexWrap: 'wrap' }}>
           <TextField
             size="small"
@@ -518,19 +590,19 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
 
           <Box sx={{ flex: 1 }} />
 
-          {selected.length > 0 && canDelete && (
+          {selectedAssets.length > 0 && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mr: 1 }}>
               <Typography variant="body2" color="text.secondary">
-                已选 {selected.length} 项
+                已选 {selectedAssets.length} 项
               </Typography>
-              <Button
-                size="small"
-                color="error"
-                startIcon={<DeleteIcon />}
-                onClick={handleBatchDelete}
-              >
-                批量删除
+              <Button size="small" startIcon={<QrCodeIcon />} onClick={() => setQrAssets(selectedAssets)}>
+                批量打印二维码
               </Button>
+              {canDelete && (
+                <Button size="small" color="error" startIcon={<DeleteIcon />} onClick={handleBatchDelete}>
+                  批量删除
+                </Button>
+              )}
             </Box>
           )}
 
@@ -628,106 +700,176 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         )}
       </Card>
 
-      <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2 }}>
-        {loading ? (
+      <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, position: 'relative', flex: 1, minHeight: 180, display: 'flex', flexDirection: 'column' }} aria-busy={loading}>
+        {loading && assets.length > 0 && <LinearProgress sx={{ position: 'absolute', inset: '0 0 auto', height: 2, zIndex: 3 }} />}
+        {!showTable ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
             <CircularProgress />
           </Box>
         ) : (
           <>
-            <TableContainer>
-              <Table ref={tableRef} stickyHeader size="small" sx={{ tableLayout: 'fixed' }}>
+            <TableContainer sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+              <Table
+                ref={tableRef}
+                stickyHeader
+                size="small"
+                aria-label="资产列表"
+                sx={{
+                  tableLayout: 'fixed',
+                  width: '100%',
+                  minWidth: tableWidth,
+                  '& thead th': { bgcolor: 'grey.100', borderBottom: '2px solid', borderColor: 'divider', py: 1.25, fontWeight: 700, fontSize: '0.8125rem' },
+                  '& tbody td': { py: 0.75, borderColor: 'divider' },
+                }}
+              >
+                <colgroup>
+                  <col style={{ width: CHECKBOX_COLUMN_WIDTH }} />
+                  {visibleColumns.map((column) => (
+                     <col key={column.key} style={{ width: columnLayout[column.key] }} />
+                  ))}
+                  <col style={{ width: ACTION_COLUMN_WIDTH }} />
+                </colgroup>
                 <TableHead>
                   <TableRow>
-                    <TableCell padding="checkbox" sx={{ width: 42 }}>
+                    <TableCell padding="none" align="center">
                       <Checkbox
-                        indeterminate={selected.length > 0 && selected.length < assets.length}
-                        checked={assets.length > 0 && selected.length === assets.length}
+                        size="small"
+                        sx={{ p: 0.5 }}
+                        inputProps={{ 'aria-label': '选择当前页全部资产' }}
+                        indeterminate={selectedAssets.length > 0 && selectedAssets.length < assets.length}
+                        checked={assets.length > 0 && selectedAssets.length === assets.length}
                         onChange={handleSelectAll}
                       />
                     </TableCell>
-                    {visibleColumns.map((col) => (
-                      <TableCell
-                        key={col.key}
-                        data-col={col.key}
-                        draggable
-                        onDragStart={() => { dragColRef.current = col.key; }}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          if (dragColRef.current) handleColumnReorder(dragColRef.current, col.key);
-                          dragColRef.current = null;
-                        }}
-                        sx={{ width: getEffectiveWidth(col.key), minWidth: 50, fontWeight: 600, position: 'relative', whiteSpace: 'nowrap', overflow: 'hidden' }}
-                      >
-                        {col.sortable ? (
-                          <TableSortLabel
-                            active={filter.sortBy === col.key}
-                            direction={filter.sortBy === col.key ? filter.sortOrder : 'asc'}
-                            onClick={() => handleSort(col.key)}
-                          >
-                            {col.label}
-                          </TableSortLabel>
-                        ) : (
-                          <span style={{ userSelect: 'none' }}>{col.label}</span>
-                        )}
-                        <span
-                          onMouseDown={(e) => startResize(e, col.key)}
-                          onClick={(e) => e.stopPropagation()}
-                          title="拖动调整列宽"
-                          style={{ position: 'absolute', right: 0, top: 0, height: '100%', width: 7, cursor: 'col-resize', userSelect: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                    {visibleColumns.map((col) => {
+                      const sorted = filter.sortBy === col.key;
+                      return (
+                        <TableCell
+                          key={col.key}
+                          data-col={col.key}
+                          scope="col"
+                          sortDirection={sorted ? filter.sortOrder : false}
+                          draggable
+                          onDragStart={(event) => {
+                            dragColRef.current = col.key;
+                            event.dataTransfer.effectAllowed = 'move';
+                            event.dataTransfer.setData('text/plain', col.label);
+                          }}
+                          onDragEnd={() => { dragColRef.current = null; }}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            if (dragColRef.current) handleColumnReorder(dragColRef.current, col.key);
+                            dragColRef.current = null;
+                          }}
+                          sx={{
+                            px: `${CELL_PADDING}px`,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            ...(sorted && { boxShadow: (theme) => `inset 0 -2px ${theme.palette.primary.main}` }),
+                          }}
                         >
-                          <span style={{ width: 2, height: '60%', backgroundColor: '#c3c8cf', borderRadius: 1 }} />
-                        </span>
-                      </TableCell>
-                    ))}
-                    <TableCell sx={{ width: 120, fontWeight: 600 }}>操作</TableCell>
+                          {col.sortable ? (
+                            <TableSortLabel
+                              active={sorted}
+                              direction={sorted ? filter.sortOrder : 'asc'}
+                              IconComponent={sorted ? undefined : SortIcon}
+                              onClick={() => handleSort(col.key)}
+                              sx={{
+                                '& .MuiTableSortLabel-icon': { fontSize: 12, mx: 0.25, opacity: 0.5, transform: sorted ? undefined : 'none' },
+                                '&.Mui-active, &.Mui-active .MuiTableSortLabel-icon': { color: 'primary.main', opacity: 1 },
+                              }}
+                            >
+                              {col.label}
+                            </TableSortLabel>
+                          ) : (
+                            <span style={{ userSelect: 'none' }}>{col.label}</span>
+                          )}
+                          <Box
+                            component="span"
+                            onMouseDown={(e) => startResize(e, col)}
+                            onClick={(e) => e.stopPropagation()}
+                            title="拖动调整列宽"
+                            sx={{
+                              position: 'absolute', right: 0, top: 0, height: '100%', width: 8,
+                              cursor: 'col-resize', userSelect: 'none',
+                              '&::after': { content: '""', position: 'absolute', right: 3, top: '25%', height: '50%', borderRight: '1px solid', borderColor: 'divider' },
+                              '&:hover::after': { borderColor: 'primary.main' },
+                            }}
+                          />
+                        </TableCell>
+                      );
+                    })}
+                    <TableCell scope="col" align="center">操作</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {assets.length > 0 ? (
                     assets.map((asset) => {
                       const isSelected = selected.includes(asset.id);
+                      const transferBlocked = getTransferBlockReason(asset);
+                      const pending = !!asset.transferPending && !canDirectTransfer &&
+                        !!asset.linkedOwnerUsername && asset.linkedOwnerUsername === currentUser?.username;
                       return (
                         <TableRow
                           key={asset.id}
                           hover
                           selected={isSelected}
-                          sx={{ '&:last-child td': { border: 0 } }}
+                          sx={{ '&:nth-of-type(even):not(.Mui-selected):not(:hover)': { bgcolor: 'grey.50' }, '&:last-child td': { border: 0 } }}
                         >
-                          <TableCell padding="checkbox">
+                          <TableCell padding="none" align="center">
                             <Checkbox
+                              size="small"
+                              sx={{ p: 0.5 }}
+                              inputProps={{ 'aria-label': `选择资产 ${asset.assetCode}` }}
                               checked={isSelected}
                               onChange={() => handleSelectRow(asset.id)}
                             />
                           </TableCell>
                           {visibleColumns.map((col) => (
-                            <TableCell key={col.key}>
+                            <TableCell key={col.key} sx={{ px: MAC_COLUMN_KEYS.has(col.key) ? 0.75 : `${CELL_PADDING}px` }}>
                               {renderCellContent(col.key, asset)}
                             </TableCell>
                           ))}
-                          <TableCell>
-                            <Box sx={{ display: 'flex', gap: 0.5 }}>
-                              <Tooltip title={canViewDetail ? '查看' : '无权查看详情'}>
-                                <span>
-                                  <IconButton size="small" onClick={() => handleView(asset)} color="primary" disabled={!canViewDetail}>
-                                    <ViewIcon fontSize="small" />
-                                  </IconButton>
-                                </span>
+                          <TableCell align="center" sx={{ px: 1 }}>
+                            <Box sx={{ display: 'inline-flex', gap: 0.25, alignItems: 'center' }}>
+                              <Tooltip title={transferBlocked || (canDirectTransfer ? '直接转交' : '申请转交')}>
+                                <Box component="span" sx={{ display: 'inline-flex' }}>
+                                  <Button
+                                    size="small"
+                                    startIcon={<TransferIcon />}
+                                    disabled={!!transferBlocked}
+                                    aria-label={`转交资产 ${asset.assetCode}${transferBlocked ? `：${transferBlocked}` : ''}`}
+                                    onClick={() => setTransferAsset(asset)}
+                                    sx={{ minWidth: 78, whiteSpace: 'nowrap', '& .MuiButton-startIcon': { mr: 0.5 } }}
+                                  >
+                                    {pending ? '待审批' : '转交'}
+                                  </Button>
+                                </Box>
                               </Tooltip>
-                              <Tooltip title={!canEdit ? '您没有操作权限' : '编辑'}>
-                                <span>
-                                  <IconButton size="small" onClick={() => handleEdit(asset)} color="primary" disabled={!canEdit}>
+                              <Tooltip title="查看详情">
+                                <IconButton size="small" color="primary" aria-label={`详情：${asset.assetCode}`} onClick={() => handleView(asset)}>
+                                  <ViewIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title="资产二维码">
+                                <IconButton size="small" color="primary" aria-label={`查看资产 ${asset.assetCode} 的二维码`} onClick={() => setQrAssets([asset])}>
+                                  <QrCodeIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title={canEdit ? '编辑资产' : '无权编辑资产'}>
+                                <Box component="span" sx={{ display: 'inline-flex' }}>
+                                  <IconButton size="small" color="primary" disabled={!canEdit} aria-label={`编辑资产 ${asset.assetCode}`} onClick={() => handleEdit(asset)}>
                                     <EditIcon fontSize="small" />
                                   </IconButton>
-                                </span>
+                                </Box>
                               </Tooltip>
-                              <Tooltip title={!canDelete ? '您没有操作权限' : '删除'}>
-                                <span>
-                                  <IconButton size="small" onClick={() => handleDelete(asset)} color="error" disabled={!canDelete}>
+                              <Tooltip title={canDelete ? '删除资产' : '无权删除资产'}>
+                                <Box component="span" sx={{ display: 'inline-flex' }}>
+                                  <IconButton size="small" color="error" disabled={!canDelete} aria-label={`删除资产 ${asset.assetCode}`} onClick={() => handleDelete(asset)}>
                                     <DeleteIcon fontSize="small" />
                                   </IconButton>
-                                </span>
+                                </Box>
                               </Tooltip>
                             </Box>
                           </TableCell>
@@ -744,7 +886,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                 </TableBody>
               </Table>
             </TableContainer>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1, flexWrap: 'wrap' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1, flexWrap: 'wrap', flexShrink: 0 }}>
               <TablePagination
                 component="div"
                 count={total}
@@ -788,6 +930,43 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         )}
       </Card>
 
+      {qrAssets && <AssetQrDialog assets={qrAssets} onClose={() => setQrAssets(null)} />}
+      {transferAsset && (
+        <AssetTransferDialog asset={transferAsset} direct={canDirectTransfer} onClose={() => setTransferAsset(null)}
+          onSubmitted={() => {
+            setTransferAsset(null);
+            setTransferMessage(canDirectTransfer ? '资产已转交，双方将收到通知' : '申请已提交，等待超级管理员审批');
+            void fetchAssets(filter, page + 1, rowsPerPage);
+          }}
+        />
+      )}
+      <Snackbar open={!!transferMessage} autoHideDuration={3500} onClose={() => setTransferMessage('')}>
+        <Alert severity="success" onClose={() => setTransferMessage('')}>{transferMessage}</Alert>
+      </Snackbar>
+
+      <Popover
+        open={!!macPreview}
+        anchorEl={macPreview?.anchor}
+        onClose={() => setMacPreview(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        PaperProps={{ role: 'dialog', 'aria-labelledby': 'asset-mac-preview-title', sx: { maxHeight: 320, overflowY: 'auto' } }}
+      >
+        {macPreview && (
+          <Box sx={{ px: 2, py: 1.5 }}>
+            <Typography id="asset-mac-preview-title" variant="subtitle2" sx={{ fontWeight: 700 }}>
+              {macPreview.label} · {macPreview.addresses.length} 个
+            </Typography>
+            <Box component="ol" sx={{ m: 0, pl: 3, mt: 1, '& li + li': { mt: 0.75 } }}>
+              {macPreview.addresses.map((address, index) => (
+                <Typography key={`${index}-${address}`} component="li" variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
+                  {address}
+                </Typography>
+              ))}
+            </Box>
+          </Box>
+        )}
+      </Popover>
+
       <AssetForm
         open={formOpen}
         editingAsset={editingAsset}
@@ -801,6 +980,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
       <AssetDetail
         open={detailOpen}
         asset={viewingAsset}
+        showRemark={canViewRemark}
         onClose={() => {
           setDetailOpen(false);
           setViewingAsset(null);
@@ -812,35 +992,49 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         onClose={() => setImportExportOpen(false)}
       />
 
-      {/* 列设置弹窗：勾选显示列 */}
       <Popover
         open={!!colSettingsAnchor}
         anchorEl={colSettingsAnchor}
         onClose={() => setColSettingsAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        PaperProps={{ role: 'dialog', 'aria-labelledby': 'asset-column-settings-title' }}
       >
-        <Box sx={{ p: 1.5, minWidth: 200 }}>
-          <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-            自定义显示列（拖动表头可调整列顺序，拖动表头右缘可调列宽）
+        <Box sx={{ p: 1.5, width: 320, maxWidth: 'calc(100vw - 32px)' }}>
+          <Typography id="asset-column-settings-title" variant="subtitle2" sx={{ fontWeight: 700 }}>
+            列设置
           </Typography>
-          {ALL_COLUMNS.filter((c) => c.key !== 'remark' || isSuperAdmin()).map((c) => (
-            <FormControlLabel
-              key={c.key}
-              sx={{ display: 'flex', py: 0.25 }}
-              control={
-                <Checkbox
-                  size="small"
-                  checked={!hiddenColumns.includes(c.key)}
-                  onChange={() => toggleColumnVisible(c.key)}
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, mb: 1.5 }}>
+            按从左到右排列。拖动表头可移动列，拖动表头右边缘可调列宽。
+          </Typography>
+          {configurableColumns.map((column) => {
+            const index = visibleColumns.indexOf(column);
+            const left = visibleColumns[index - 1];
+            const right = index < 0 ? undefined : visibleColumns[index + 1];
+            return (
+              <Box key={column.key} sx={{ display: 'flex', alignItems: 'center', minHeight: 34, gap: 0.5 }}>
+                <FormControlLabel
+                  sx={{ flex: 1, m: 0, minWidth: 0 }}
+                  control={
+                    <Checkbox size="small" checked={index >= 0} onChange={() => toggleColumnVisible(column.key)} />
+                  }
+                  label={<Typography variant="body2" component="span">{column.label}</Typography>}
                 />
-              }
-              label={<Typography variant="body2">{c.label}</Typography>}
-            />
-          ))}
+                <IconButton size="small" aria-label={`左移${column.label}`} disabled={!left}
+                  onClick={() => left && handleColumnReorder(column.key, left.key)}>
+                  <MoveLeftIcon fontSize="small" />
+                </IconButton>
+                <IconButton size="small" aria-label={`右移${column.label}`} disabled={!right}
+                  onClick={() => right && handleColumnReorder(column.key, right.key)}>
+                  <MoveRightIcon fontSize="small" />
+                </IconButton>
+              </Box>
+            );
+          })}
           <Divider sx={{ my: 1 }} />
-          <Button size="small" onClick={resetColumnView} sx={{ textTransform: 'none' }}>
-            恢复默认
-          </Button>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <Button size="small" onClick={() => setColumnWidths({})}>恢复默认列宽</Button>
+            <Button size="small" onClick={resetColumnView}>恢复全部设置</Button>
+          </Box>
         </Box>
       </Popover>
     </Box>

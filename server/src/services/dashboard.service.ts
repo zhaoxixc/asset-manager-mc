@@ -8,7 +8,7 @@ export class DashboardService {
     totalAssets: number; inUseCount: number; idleCount: number; repairCount: number; scrappedCount: number; damagedCount: number;
     typeDistribution: { name: string; value: number }[];
     departmentDistribution: { name: string; count: number }[];
-    recentChangeLogs: { id: string; assetCode: string; assetName: string; action: string; detail: string; createdAt: string }[];
+    recentChangeLogs: { id: string; assetCode: string; assetName: string; action: string; detail: string; operatorUsername: string; createdAt: string }[];
     statusCounts: { name: string; count: number; color: string }[];
   } {
     const statusCounts = this.db.all('SELECT status, COUNT(*) as count FROM assets GROUP BY status');
@@ -16,7 +16,7 @@ export class DashboardService {
 
     const typeRows = this.db.all('SELECT type, COUNT(*) as count FROM assets GROUP BY type');
     const deptRows = this.db.all('SELECT department, COUNT(*) as count FROM assets GROUP BY department');
-    const recentLogs = this.db.all('SELECT * FROM change_logs ORDER BY created_at DESC LIMIT 10');
+    const recentLogs = this.db.all('SELECT * FROM change_logs ORDER BY created_at DESC, rowid DESC LIMIT 10');
 
     // 获取自定义状态的颜色映射
     const statusDefs = this.db.all('SELECT name, color FROM asset_statuses ORDER BY sort_order, created_at ASC');
@@ -44,16 +44,18 @@ export class DashboardService {
       recentChangeLogs: recentLogs.map((log) => ({
         id: log.id as string, assetCode: log.asset_code as string, assetName: log.asset_name as string,
         action: log.action as string, detail: log.detail as string, createdAt: log.created_at as string,
+        operatorUsername: log.operator_username as string,
       })),
       statusCounts: allStatusCounts,
     };
   }
 
   /** 使用人设备数量排行（仅按资产"使用人"字段聚合，与登录用户无关，支持使用人模糊过滤；名字按首尾去空白归一） */
-  getUserRanking(keyword: string, limit: number): { userName: string; count: number; types: string[]; ownerUsername: string }[] {
+  getUserRanking(keyword: string, limit: number): { userName: string; count: number; types: string[]; ownerUsername: string; unlinkedCount: number }[] {
     const kw = `%${keyword.trim()}%`;
     const rows = this.db.all(
-      `SELECT TRIM("user") AS user, COUNT(*) AS count, GROUP_CONCAT(DISTINCT type) AS types, MAX(NULLIF(owner_username, '')) AS owner_username
+      `SELECT TRIM("user") AS user, COUNT(*) AS count, GROUP_CONCAT(DISTINCT type) AS types,
+        MAX(NULLIF(owner_username, '')) AS owner_username, SUM(COALESCE(owner_username, '') = '') AS unlinked_count
        FROM assets
        WHERE TRIM("user") != '' AND "user" LIKE ?
        GROUP BY TRIM("user")
@@ -66,6 +68,7 @@ export class DashboardService {
       count: r.count as number,
       types: ((r.types as string) || '').split(',').filter(Boolean),
       ownerUsername: (r.owner_username as string) || '',
+      unlinkedCount: Number(r.unlinked_count),
     }));
   }
 

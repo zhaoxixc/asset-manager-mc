@@ -15,15 +15,46 @@ export class UserService {
   /** 排序：本地用户在前，LDAP用户在后，同组内按用户名字母序（不区分大小写） */
   private static ORDER_SQL = "ORDER BY CASE WHEN auth_source = 'local' THEN 0 ELSE 1 END, LOWER(username) ASC";
 
+  private toUser(row: Record<string, unknown>): Record<string, unknown> {
+    const { password, ldap_out_of_scope, ...fields } = row;
+    const ldapOutOfScope = row.auth_source === 'ldap' && ldap_out_of_scope === 1;
+    return {
+      ...(toCamelCase(fields) as Record<string, unknown>),
+      configuredStatus: row.status,
+      status: ldapOutOfScope ? 'disabled' : row.status,
+      ldapOutOfScope,
+    };
+  }
+
   list(): Record<string, unknown>[] {
     const rows = this.db.all(`SELECT * FROM users ${UserService.ORDER_SQL}`);
-    return rows.map((row) => { const camelRow = toCamelCase(row) as Record<string, unknown>; delete camelRow.password; return camelRow; });
+    return rows.map((row) => this.toUser(row));
   }
 
   getById(id: string): Record<string, unknown> | null {
     const row = this.db.get('SELECT * FROM users WHERE id = ?', [id]);
     if (!row) return null;
-    const camelRow = toCamelCase(row) as Record<string, unknown>; delete camelRow.password; return camelRow;
+    return this.toUser(row);
+  }
+
+  updateLdapScope(usernames: string[]): void {
+    const inScope = new Set(usernames.map((username) => username.toLowerCase()));
+    const changes = this.db.all("SELECT id, username, ldap_out_of_scope FROM users WHERE auth_source = 'ldap'")
+      .map(({ id, username, ldap_out_of_scope }) => ({
+        id,
+        username: String(username),
+        previous: ldap_out_of_scope,
+        outOfScope: inScope.has(String(username).toLowerCase()) ? 0 : 1,
+      }))
+      .filter(({ previous, outOfScope }) => previous !== outOfScope);
+    if (changes.length === 0) return;
+    this.db.transaction(() => {
+      for (const row of changes) {
+        this.db.run('UPDATE users SET ldap_out_of_scope = ? WHERE id = ?', [row.outOfScope, row.id]);
+        this.auditLogService.create({ userId: '', username: '系统', resource: 'users', ip: '',
+          action: 'LDAP 范围变更', detail: `${row.username}：${row.outOfScope ? '移出登录搜索范围' : '恢复到登录搜索范围'}` });
+      }
+    });
   }
 
   create(data: { username: string; password: string; realName: string; cnName?: string; email?: string; role: string; status: string }, userId: string, username: string, ip: string): Record<string, unknown> | { error: string } {
@@ -42,11 +73,19 @@ export class UserService {
     const now = getNow();
     if (data.password) {
       const hashedPassword = hashPassword(data.password);
-      this.db.run('UPDATE users SET real_name = ?, cn_name = ?, email = ?, role = ?, status = ?, password = ?, updated_at = ? WHERE id = ?', [data.realName ?? existing.realName, data.cnName ?? existing.cnName, data.email ?? existing.email, data.role ?? existing.role, data.status ?? existing.status, hashedPassword, now, id]);
+      this.db.run('UPDATE users SET real_name = ?, cn_name = ?, email = ?, role = ?, status = ?, password = ?, updated_at = ? WHERE id = ?', [data.realName ?? existing.realName, data.cnName ?? existing.cnName, data.email ?? existing.email, data.role ?? existing.role, data.status ?? existing.configuredStatus, hashedPassword, now, id]);
     } else {
-      this.db.run('UPDATE users SET real_name = ?, cn_name = ?, email = ?, role = ?, status = ?, updated_at = ? WHERE id = ?', [data.realName ?? existing.realName, data.cnName ?? existing.cnName, data.email ?? existing.email, data.role ?? existing.role, data.status ?? existing.status, now, id]);
+      this.db.run('UPDATE users SET real_name = ?, cn_name = ?, email = ?, role = ?, status = ?, updated_at = ? WHERE id = ?', [data.realName ?? existing.realName, data.cnName ?? existing.cnName, data.email ?? existing.email, data.role ?? existing.role, data.status ?? existing.configuredStatus, now, id]);
     }
-    this.auditLogService.create({ userId, username, action: '编辑用户', resource: 'users', detail: `编辑用户：${existing.username}`, ip });
+    const changes = [
+      data.role !== undefined && data.role !== existing.role && `角色：${existing.role} → ${data.role}`,
+      data.status !== undefined && data.status !== existing.configuredStatus && `状态：${existing.configuredStatus} → ${data.status}`,
+      data.realName !== undefined && data.realName !== existing.realName && '真实姓名已更新',
+      data.cnName !== undefined && data.cnName !== existing.cnName && '中文姓名已更新',
+      data.email !== undefined && data.email !== existing.email && '邮箱已更新',
+      data.password && '密码已更新',
+    ].filter(Boolean);
+    this.auditLogService.create({ userId, username, action: '编辑用户', resource: 'users', detail: `${existing.username}：${changes.join('；') || '未更改账号字段'}`, ip });
     this.db.scheduleSave();
     return this.getById(id);
   }

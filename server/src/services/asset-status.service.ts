@@ -3,6 +3,8 @@ import { Database } from '../database/index.js';
 import { AssetStatusRow } from '../types/index.js';
 import { toCamelCase } from '../utils/mapper.js';
 import { AuditLogService } from './audit-log.service.js';
+import { CATALOG_ORDER } from '../utils/catalog-order.js';
+import { recordAffectedAssets } from '../utils/asset-change-log.js';
 import dayjs from 'dayjs';
 
 function getNow(): string { return dayjs().format('YYYY-MM-DD HH:mm:ss'); }
@@ -13,29 +15,14 @@ export class AssetStatusService {
   constructor(db: Database, auditLogService: AuditLogService) { this.db = db; this.auditLogService = auditLogService; }
 
   list(): AssetStatusRow[] {
-    return this.db.all('SELECT * FROM asset_statuses ORDER BY sort_order, created_at ASC').map((r) => toCamelCase(r) as AssetStatusRow);
+    return this.db.all(`SELECT * FROM asset_statuses ORDER BY ${CATALOG_ORDER.asset_statuses}`).map((r) => toCamelCase(r) as AssetStatusRow);
   }
 
   listWithCount(): (AssetStatusRow & { assetCount: number })[] {
-    const statuses = this.db.all('SELECT * FROM asset_statuses ORDER BY sort_order, created_at ASC').map((r) => toCamelCase(r) as AssetStatusRow);
+    const statuses = this.list();
     const counts = this.db.all('SELECT status, COUNT(*) as count FROM assets GROUP BY status');
     const countMap = new Map(counts.map((c) => [c.status as string, c.count as number]));
     return statuses.map((s) => ({ ...s, assetCount: countMap.get(s.name) || 0 }));
-  }
-
-  /** 上移/下移排序：与相邻状态交换 sort_order */
-  reorder(id: string, direction: 'up' | 'down'): boolean {
-    const list = this.db.all('SELECT id, sort_order FROM asset_statuses ORDER BY sort_order, created_at');
-    const idx = list.findIndex((r) => r.id === id);
-    if (idx === -1) return false;
-    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (swapIdx < 0 || swapIdx >= list.length) return false;
-    const a = list[idx];
-    const b = list[swapIdx];
-    this.db.run('UPDATE asset_statuses SET sort_order = ?, updated_at = ? WHERE id = ?', [b.sort_order || swapIdx + 1, getNow(), a.id]);
-    this.db.run('UPDATE asset_statuses SET sort_order = ?, updated_at = ? WHERE id = ?', [a.sort_order || idx + 1, getNow(), b.id]);
-    this.db.scheduleSave();
-    return true;
   }
 
   getById(id: string): AssetStatusRow | null {
@@ -63,12 +50,16 @@ export class AssetStatusService {
     if (duplicate) return { error: '资产状态名称已存在' };
     const oldName = existing.name;
     const now = getNow();
-    this.db.run('UPDATE asset_statuses SET name = ?, color = ?, updated_at = ? WHERE id = ?', [name, color || existing.color, now, id]);
-    this.db.run('UPDATE assets SET status = ?, updated_at = ? WHERE status = ?', [name, now, oldName]);
-    // 同步更新盘点记录中异常引用
-    this.db.run('UPDATE inventory_records SET status = ? WHERE status = ?', [name, oldName]);
-    this.auditLogService.create({ userId, username, action: '编辑资产状态', resource: 'asset-statuses', detail: `编辑资产状态：${oldName} → ${name}`, ip });
-    this.db.scheduleSave();
+    this.db.transaction(() => {
+      this.db.run('UPDATE asset_statuses SET name = ?, color = ?, updated_at = ? WHERE id = ?', [name, color || existing.color, now, id]);
+      const affected = oldName !== name ? recordAffectedAssets(this.db, 'status', oldName, name, '状态变更', username) : 0;
+      if (oldName !== name) {
+        this.db.run('UPDATE assets SET status = ?, updated_at = ? WHERE status = ?', [name, now, oldName]);
+        this.db.run('UPDATE inventory_records SET status = ? WHERE status = ?', [name, oldName]);
+      }
+      this.auditLogService.create({ userId, username, action: '编辑资产状态', resource: 'asset-statuses',
+        detail: `${oldName} → ${name}，颜色：${existing.color} → ${color || existing.color}，更新资产 ${affected} 台`, ip });
+    });
     return this.getById(id);
   }
 
@@ -76,10 +67,12 @@ export class AssetStatusService {
     const existing = this.getById(id);
     if (!existing) return false;
     const now = getNow();
-    this.db.run('UPDATE assets SET status = ?, updated_at = ? WHERE status = ?', ['', now, existing.name]);
-    this.db.run('DELETE FROM asset_statuses WHERE id = ?', [id]);
-    this.auditLogService.create({ userId, username, action: '删除资产状态', resource: 'asset-statuses', detail: `删除资产状态：${existing.name}`, ip });
-    this.db.scheduleSave();
+    this.db.transaction(() => {
+      const affected = recordAffectedAssets(this.db, 'status', existing.name, '', '状态变更', username);
+      this.db.run('UPDATE assets SET status = ?, updated_at = ? WHERE status = ?', ['', now, existing.name]);
+      this.db.run('DELETE FROM asset_statuses WHERE id = ?', [id]);
+      this.auditLogService.create({ userId, username, action: '删除资产状态', resource: 'asset-statuses', detail: `${existing.name}，更新资产 ${affected} 台`, ip });
+    });
     return true;
   }
 }

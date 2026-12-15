@@ -37,6 +37,8 @@ import {
 } from '@mui/icons-material';
 import api from '../services/api';
 import { CodePrefixItem } from '../types';
+import useBrandingStore from '../store/useBrandingStore';
+import { APP_VERSION } from '../config/app';
 
 interface SystemSettingsProps {
   globalSearch: string;
@@ -54,7 +56,8 @@ const SystemSettings: React.FC<SystemSettingsProps> = () => {
 
   // 企业信息
   const [companyName, setCompanyName] = useState<string>('');
-  const [companyLogo, setCompanyLogo] = useState<string>('');
+  const companyLogo = useBrandingStore((s) => s.companyLogo);
+  const updateBranding = useBrandingStore((s) => s.updateBranding);
   const [logoUploading, setLogoUploading] = useState<boolean>(false);
   const [auditLogCleanupEnabled, setAuditLogCleanupEnabled] = useState<boolean>(false);
   const [auditLogRetentionDays, setAuditLogRetentionDays] = useState<number>(365);
@@ -124,7 +127,6 @@ const SystemSettings: React.FC<SystemSettingsProps> = () => {
       const res = await api.get('/system-info/config');
       const data = res.data.data || {};
       setCompanyName(data.company_name || '');
-      setCompanyLogo(data.company_logo || '');
       setAuditLogCleanupEnabled(data.audit_log_cleanup_enabled === 'true');
       setAuditLogRetentionDays(parseInt(data.audit_log_retention_days, 10) || 365);
       setRetentionInput(String(parseInt(data.audit_log_retention_days, 10) || 365));
@@ -200,7 +202,8 @@ const SystemSettings: React.FC<SystemSettingsProps> = () => {
 
   const handleSaveCompanyName = async () => {
     try {
-      await api.put('/system-info', { companyName });
+      const res = await api.put('/system-info', { companyName });
+      updateBranding({ companyName: res.data.data.company_name || '' });
       setSnackbar({ open: true, message: '企业名称已保存', severity: 'success' });
     } catch {
       setSnackbar({ open: true, message: '保存失败', severity: 'error' });
@@ -319,7 +322,7 @@ const SystemSettings: React.FC<SystemSettingsProps> = () => {
       const formData = new FormData();
       formData.append('logo', file);
       const res = await api.post('/system-info/logo', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-      setCompanyLogo(res.data.data.url);
+      updateBranding({ companyLogo: res.data.data.url });
       setSnackbar({ open: true, message: 'Logo上传成功', severity: 'success' });
     } catch {
       setSnackbar({ open: true, message: 'Logo上传失败', severity: 'error' });
@@ -407,7 +410,7 @@ const SystemSettings: React.FC<SystemSettingsProps> = () => {
       <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, mb: 3 }}>
         <CardContent>
           <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>企业信息配置</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>设置企业名称和Logo，将显示在系统侧边栏底部。</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>企业名称和 Logo 会同步到登录页、侧边栏和浏览器标签页。</Typography>
           <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 3, flexWrap: 'wrap' }}>
             <Box sx={{ flex: 1, minWidth: 240 }}>
               <TextField
@@ -434,7 +437,7 @@ const SystemSettings: React.FC<SystemSettingsProps> = () => {
                   <Typography variant="body2">无Logo</Typography>
                 </Box>
               )}
-              <input ref={logoInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/svg+xml,image/webp" style={{ display: 'none' }} onChange={handleLogoUpload} />
+              <input ref={logoInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" style={{ display: 'none' }} onChange={handleLogoUpload} />
               <Button variant="outlined" size="small" startIcon={logoUploading ? <CircularProgress size={16} color="inherit" /> : <span>↑</span>} onClick={() => logoInputRef.current?.click()} disabled={logoUploading} sx={{ textTransform: 'none' }}>{logoUploading ? '上传中...' : '上传Logo'}</Button>
             </Box>
           </Box>
@@ -713,7 +716,7 @@ const SystemSettings: React.FC<SystemSettingsProps> = () => {
           <Typography variant="h6" sx={{ fontWeight: 600, mb: 2 }}>系统信息</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 1.5 }}>
             <Typography variant="body2" color="text.secondary">系统版本</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 500 }}>6.06</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>{APP_VERSION}</Typography>
             <Typography variant="body2" color="text.secondary">后端框架</Typography>
             <Typography variant="body2" sx={{ fontWeight: 500 }}>Express + sql.js (SQLite)</Typography>
             <Typography variant="body2" color="text.secondary">前端框架</Typography>

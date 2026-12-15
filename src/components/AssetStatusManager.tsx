@@ -4,10 +4,11 @@ import {
   TableContainer, TableHead, TableRow, IconButton, Button, Dialog,
   DialogTitle, DialogContent, DialogActions, TextField, Chip, Tooltip, Snackbar, Alert, CircularProgress,
 } from '@mui/material';
-import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, ArrowUpward as ArrowUpwardIcon, ArrowDownward as ArrowDownwardIcon } from '@mui/icons-material';
+import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material';
 import useAuthStore from '../store/useAuthStore';
 import api from '../services/api';
 import { AssetStatusItem } from '../types';
+import CatalogPositionInput, { useCatalogOrder } from './CatalogPositionInput';
 
 interface AssetStatusManagerProps {
   globalSearch: string;
@@ -27,6 +28,8 @@ const AssetStatusManager: React.FC<AssetStatusManagerProps> = () => {
   const [sColor, setSColor] = useState<string>('#757575');
   const [sError, setSError] = useState<string>('');
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({ open: false, message: '', severity: 'success' });
+  const { savingOrder, move } = useCatalogOrder<AssetStatusItem>('/asset-statuses', setStatuses,
+    (message) => setSnackbar({ open: true, message, severity: 'error' }));
 
   const fetchStatuses = async () => {
     setLoading(true);
@@ -73,16 +76,6 @@ const AssetStatusManager: React.FC<AssetStatusManagerProps> = () => {
     }
   };
 
-  // 上移/下移排序
-  const handleReorder = async (id: string, direction: 'up' | 'down') => {
-    try {
-      await api.post('/asset-statuses/reorder', { id, direction });
-      fetchStatuses();
-    } catch {
-      setSnackbar({ open: true, message: '排序失败', severity: 'error' });
-    }
-  };
-
   const handleSubmit = async () => {
     if (!sName.trim()) { setSError('名称不能为空'); return; }
     const duplicate = statuses.some((s) => s.name === sName.trim() && s.id !== editingId);
@@ -108,7 +101,10 @@ const AssetStatusManager: React.FC<AssetStatusManagerProps> = () => {
     <Box>
       <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5, '&:last-child': { pb: 1.5 } }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>资产状态管理（共 {statuses.length} 个状态）</Typography>
+          <Box>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>资产状态管理（共 {statuses.length} 个状态）</Typography>
+            <Typography variant="caption" color="text.secondary">修改序号后按回车或移出输入框，即可调整顺序。</Typography>
+          </Box>
           <Tooltip title={!canEdit ? '您没有操作权限' : ''}>
             <span><Button variant="contained" size="small" startIcon={<AddIcon />} onClick={handleAdd} disabled={!canCreate} sx={{ textTransform: 'none' }}>新增状态</Button></span>
           </Tooltip>
@@ -122,7 +118,7 @@ const AssetStatusManager: React.FC<AssetStatusManagerProps> = () => {
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 600, width: 70 }} align="center">排序</TableCell>
+                   <TableCell sx={{ fontWeight: 600, width: 104 }} align="center">序号</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>状态名称</TableCell>
                   <TableCell sx={{ fontWeight: 600 }} align="center">颜色预览</TableCell>
                   <TableCell sx={{ fontWeight: 600 }} align="center">资产数量</TableCell>
@@ -135,10 +131,8 @@ const AssetStatusManager: React.FC<AssetStatusManagerProps> = () => {
                   statuses.map((status, index) => (
                     <TableRow key={status.id} hover>
                       <TableCell align="center">
-                        <Box sx={{ display: 'inline-flex', gap: 0.5 }}>
-                          <Tooltip title={canEdit ? '上移' : '您没有操作权限'}><span><IconButton size="small" disabled={!canEdit || index === 0} onClick={() => handleReorder(status.id, 'up')}><ArrowUpwardIcon fontSize="small" /></IconButton></span></Tooltip>
-                          <Tooltip title={canEdit ? '下移' : '您没有操作权限'}><span><IconButton size="small" disabled={!canEdit || index === statuses.length - 1} onClick={() => handleReorder(status.id, 'down')}><ArrowDownwardIcon fontSize="small" /></IconButton></span></Tooltip>
-                        </Box>
+                         <CatalogPositionInput name={status.name} position={index + 1} count={statuses.length}
+                           disabled={!canEdit || savingOrder} onChange={(position) => move(status.id, position)} />
                       </TableCell>
                       <TableCell>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

@@ -3,9 +3,12 @@ import cors from 'cors';
 import { Database } from './database/index.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createAssetRouter } from './routes/assets.js';
+import { createAssetTransferRouter } from './routes/asset-transfers.js';
 import { createDepartmentRouter } from './routes/departments.js';
 import { createAssetTypeRouter } from './routes/asset-types.js';
+import { createAssetLocationRouter } from './routes/asset-locations.js';
 import { createInventoryRouter } from './routes/inventory.js';
+import { createAssetQrRouter } from './routes/asset-qr.js';
 import { createChangeLogRouter } from './routes/change-logs.js';
 import { createUserRouter } from './routes/users.js';
 import { createDashboardRouter } from './routes/dashboard.js';
@@ -72,8 +75,11 @@ export function createApp(db: Database): express.Application {
 
   // 业务路由（路由内部自行添加authMiddleware）
   app.use('/api/assets', createAssetRouter(db));
+  app.use('/api/asset-qr', createAssetQrRouter(db));
+  app.use('/api/asset-transfers', createAssetTransferRouter(db));
   app.use('/api/departments', createDepartmentRouter(db));
   app.use('/api/asset-types', createAssetTypeRouter(db));
+  app.use('/api/asset-locations', createAssetLocationRouter(db));
   app.use('/api/asset-statuses', createAssetStatusRouter(db));
   app.use('/api/code-prefixes', createCodePrefixRouter(db));
   app.use('/api/system-info', createSystemInfoRouter(db));

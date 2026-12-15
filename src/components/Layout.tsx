@@ -19,6 +19,7 @@ import {
   Menu,
   MenuItem,
   Chip,
+  Badge,
 } from '@mui/material';
 import {
   Dashboard as DashboardIcon,
@@ -26,6 +27,7 @@ import {
   Inventory2 as AssetIcon,
   Business as DeptIcon,
   Category as CategoryIcon,
+  PlaceOutlined as LocationIcon,
   FactCheck as InventoryIcon,
   People as UsersIcon,
   Search as SearchIcon,
@@ -35,21 +37,27 @@ import {
   History as AuditIcon,
   Settings as SettingsIcon,
   Lock as LockIcon,
+  NotificationsNone as NotificationIcon,
+  AssignmentIndOutlined as TransferIcon,
 } from '@mui/icons-material';
 import Dashboard from './Dashboard';
 import AIAssistant from './AIAssistant';
 import AssetTable from './AssetTable';
+import LinkedAssetPage from './LinkedAssetPage';
 import DeptManager from './DeptManager';
-import AssetTypeManager from './AssetTypeManager';
+import AssetTypeManager, { AssetLocationManager } from './AssetTypeManager';
 import AssetStatusManager from './AssetStatusManager';
 import InventoryCheck from './InventoryCheck';
 import UserManagement from './UserManagement';
 import AuditLogPage from './AuditLogPage';
 import SystemSettings from './SystemSettings';
 import ChangePasswordDialog from './ChangePasswordDialog';
+import TransferCenter from './TransferCenter';
 import useAssetStore from '../store/useAssetStore';
 import useDeptStore from '../store/useDeptStore';
 import useAuthStore from '../store/useAuthStore';
+import useBrandingStore from '../store/useBrandingStore';
+import { APP_VERSION } from '../config/app';
 import api from '../services/api';
 import { roleLabels, Role } from '../types';
 
@@ -69,8 +77,10 @@ const navItems: NavItem[] = [
   { key: 'dashboard', label: '统计看板', icon: <DashboardIcon /> },
   { key: 'ai', label: 'AI 助手', icon: <AiIcon />, requiredRole: [Role.SUPER_ADMIN, Role.ADMIN] },
   { key: 'assets', label: '资产列表', icon: <AssetIcon /> },
+  { key: 'transfers', label: '资产转交', icon: <TransferIcon /> },
   { key: 'departments', label: '部门管理', icon: <DeptIcon />, requiredRole: [Role.SUPER_ADMIN, Role.ADMIN] },
   { key: 'asset-types', label: '资产类型', icon: <CategoryIcon />, requiredRole: [Role.SUPER_ADMIN, Role.ADMIN] },
+  { key: 'asset-locations', label: '资产位置', icon: <LocationIcon />, requiredRole: [Role.SUPER_ADMIN, Role.ADMIN] },
   { key: 'asset-statuses', label: '资产状态', icon: <InventoryIcon />, requiredRole: [Role.SUPER_ADMIN, Role.ADMIN] },
   { key: 'inventory', label: '资产盘点', icon: <InventoryIcon />, requiredRole: [Role.SUPER_ADMIN, Role.ADMIN] },
   { key: 'users', label: '用户管理', icon: <UsersIcon />, requiredRole: [Role.SUPER_ADMIN] },
@@ -85,6 +95,7 @@ const pageComponents: Record<string, React.FC<{ globalSearch: string }>> = {
   assets: AssetTable,
   departments: DeptManager,
   'asset-types': AssetTypeManager,
+  'asset-locations': AssetLocationManager,
   'asset-statuses': AssetStatusManager,
   inventory: InventoryCheck,
   users: UserManagement,
@@ -95,17 +106,19 @@ const pageComponents: Record<string, React.FC<{ globalSearch: string }>> = {
 interface LayoutProps {
   currentPage: string;
   onPageChange: (page: string) => void;
+  linkedAssetPath?: string | null;
 }
 
 /** 主布局组件 */
-const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
+const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetPath }) => {
   const [globalSearch, setGlobalSearch] = useState<string>('');
   const [assetJump, setAssetJump] = useState<{ field: 'user' | 'department' | 'status' | 'all'; value: string; nonce: number } | null>(null);
   const [mobileOpen, setMobileOpen] = useState<boolean>(false);
   const [userMenuAnchor, setUserMenuAnchor] = useState<null | HTMLElement>(null);
   const [changePasswordOpen, setChangePasswordOpen] = useState<boolean>(false);
-  const [companyName, setCompanyName] = useState<string>('');
-  const [companyLogo, setCompanyLogo] = useState<string>('');
+  const [unreadTransfers, setUnreadTransfers] = useState(0);
+  const companyName = useBrandingStore((s) => s.companyName);
+  const companyLogo = useBrandingStore((s) => s.companyLogo);
 
   // 初始化数据
   const fetchAssets = useAssetStore((s) => s.fetchAssets);
@@ -118,17 +131,25 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
   useEffect(() => {
     fetchAssets();
     fetchDepartments();
-    api.get('/system-info').then((res) => {
-      const data = res.data.data || {};
-      setCompanyName(data.company_name || '');
-      setCompanyLogo(data.company_logo || '');
-    }).catch(() => {});
   }, [fetchAssets, fetchDepartments]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const { data } = await api.get('/asset-transfers/notifications/count', { signal: controller.signal });
+        if (!controller.signal.aborted) setUnreadTransfers(data.data.unread);
+      } catch { /* 下次刷新时重试 */ }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [currentUser?.id]);
 
   /** 处理搜索 */
   const handleSearch = (value: string) => {
     setGlobalSearch(value);
-    if (value && currentPage !== 'assets') {
+    if (value && (currentPage !== 'assets' || linkedAssetPath)) {
       onPageChange('assets');
     }
   };
@@ -158,8 +179,13 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
   const renderPage = () => {
     if (currentPage === 'dashboard') {
       return <Dashboard globalSearch={globalSearch} onNavigateToAssets={handleNavigateToAssets} />;
-    }    if (currentPage === 'assets') {
+    }
+    if (currentPage === 'assets') {
+      if (linkedAssetPath) return <LinkedAssetPage key={linkedAssetPath} path={linkedAssetPath} onBack={() => onPageChange('assets')} />;
       return <AssetTable globalSearch={globalSearch} jumpFilter={assetJump} />;
+    }
+    if (currentPage === 'transfers' || currentPage === 'transfer-messages') {
+      return <TransferCenter key={currentPage} messages={currentPage === 'transfer-messages'} onRead={setUnreadTransfers} />;
     }
     const Component = pageComponents[currentPage];
     if (!Component) return <Dashboard globalSearch={globalSearch} />;
@@ -258,7 +284,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
       )}
       <Box sx={{ px: 2, pb: 2, textAlign: 'center' }}>
         <Typography variant="caption" sx={{ fontWeight: 600, fontSize: '0.76rem', color: 'text.secondary', letterSpacing: 0.15 }}>
-          v6.06 · {companyName || '企业版'}
+          {APP_VERSION} · {companyName || '企业版'}
         </Typography>
       </Box>
     </Box>
@@ -321,7 +347,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
               noWrap
               sx={{ mr: 3, fontWeight: 600, color: 'primary.main' }}
             >
-              {visibleNavItems.find((n) => n.key === currentPage)?.label || '统计看板'}
+               {currentPage === 'transfer-messages' ? '转交通知' : visibleNavItems.find((n) => n.key === currentPage)?.label || '统计看板'}
             </Typography>
             {/* 全局搜索框 */}
             <TextField
@@ -349,6 +375,11 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
             {/* 当前用户信息 + 菜单 */}
             {currentUser && (
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Tooltip title="转交通知">
+                  <IconButton aria-label="转交通知" onClick={() => handleNavPageChange('transfer-messages')}>
+                    <Badge badgeContent={unreadTransfers} color="error"><NotificationIcon /></Badge>
+                  </IconButton>
+                </Tooltip>
                 <Chip
                   label={roleLabels[currentUser.role as Role]}
                   size="small"
@@ -377,10 +408,17 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
                     {currentUser.realName} ({currentUser.username})
                   </MenuItem>
                   <Divider />
-                  <MenuItem onClick={() => { setUserMenuAnchor(null); setChangePasswordOpen(true); }}>
-                    <LockIcon sx={{ mr: 1, fontSize: 18 }} />
-                    修改密码
-                  </MenuItem>
+                  {currentUser.authSource === 'ldap' ? (
+                    <MenuItem disabled>
+                      <LockIcon sx={{ mr: 1, fontSize: 18 }} />
+                      LDAP 密码由域控管理
+                    </MenuItem>
+                  ) : (
+                    <MenuItem onClick={() => { setUserMenuAnchor(null); setChangePasswordOpen(true); }}>
+                      <LockIcon sx={{ mr: 1, fontSize: 18 }} />
+                      修改密码
+                    </MenuItem>
+                  )}
                   <MenuItem onClick={handleLogout}>
                     <LogoutIcon sx={{ mr: 1, fontSize: 18 }} />
                     退出登录
@@ -406,7 +444,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange }) => {
 
       {/* 修改密码对话框 */}
       <ChangePasswordDialog
-        open={changePasswordOpen}
+        open={changePasswordOpen && currentUser?.authSource !== 'ldap'}
         onClose={() => setChangePasswordOpen(false)}
       />
     </Box>

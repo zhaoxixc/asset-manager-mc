@@ -14,12 +14,15 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   TextField,
   InputAdornment,
   Tooltip as MuiTooltip,
   Button,
+  Menu,
+  MenuItem,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -36,6 +39,7 @@ import {
   Delete as ScrapIcon,
   Warning as DamagedIcon,
   Search as SearchIcon,
+  ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
 import {
   PieChart,
@@ -85,6 +89,7 @@ interface UserRankingItem {
   count: number;
   types: string[];
   matched?: boolean;
+  unlinkedCount?: number;
   hasEmail?: boolean;
   emailMasked?: string;
   /** 完整邮箱仅管理员及以上返回 */
@@ -130,6 +135,7 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
   const [associateUser, setAssociateUser] = useState<{ username: string; displayName: string } | null>(null);
   const [userOptions, setUserOptions] = useState<{ username: string; displayName: string }[]>([]);
   const [associateSubmitting, setAssociateSubmitting] = useState<boolean>(false);
+  const [rankingMenu, setRankingMenu] = useState<{ anchor: HTMLElement; item: UserRankingItem } | null>(null);
 
   // 响应顶栏全局搜索
   useEffect(() => {
@@ -270,9 +276,13 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
       if (found) return found.color;
     }
     switch (status) {
-      case '新增': return '#34a853';
+      case '新增':
+      case '导入': return '#34a853';
       case '编辑': return '#1a73e8';
       case '状态变更': return '#ff6d00';
+      case '使用人转交':
+      case '使用人关联': return '#8430ce';
+      case '盘点更新': return '#00796b';
       case '删除': return '#ea4335';
       default: return '#757575';
     }
@@ -454,7 +464,8 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
           </Box>
           {ranking.length > 0 ? (
             <>
-              <Table size="small">
+               <TableContainer>
+               <Table size="small" aria-label="使用人设备数量排行" sx={{ minWidth: 620 }}>
               <TableHead>
                 <TableRow>
                   <TableCell sx={{ fontWeight: 600, width: 70 }} align="center">排名</TableCell>
@@ -462,11 +473,14 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
                   <TableCell sx={{ fontWeight: 600 }}>邮箱</TableCell>
                   <TableCell sx={{ fontWeight: 600 }} align="center">设备数量</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>设备类型</TableCell>
-                  {canSendReminder && <TableCell sx={{ fontWeight: 600 }} align="center">操作</TableCell>}
+                   {canSendReminder && <TableCell sx={{ fontWeight: 600, width: 172 }} align="center">操作</TableCell>}
                 </TableRow>
               </TableHead>
               <TableBody>
-                {pagedRanking.map((item, index) => (
+                 {pagedRanking.map((item, index) => {
+                   const canRemind = item.matched && item.hasEmail;
+                   const canAssociate = currentUser?.role === 'super_admin' && !!item.unlinkedCount;
+                   return (
                   <TableRow key={item.userName} hover>
                     <TableCell align="center">
                       <Chip
@@ -513,29 +527,50 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
                     <TableCell>{item.types.join('、')}</TableCell>
                     {canSendReminder && (
                       <TableCell align="center">
-                        {item.matched && item.hasEmail ? (
-                          <MuiTooltip title={`发送至 ${item.emailMasked}`}>
-                            <Button size="small" variant="outlined" onClick={() => openReminder(item.userName)} sx={{ textTransform: 'none' }}>
-                              发送提醒
-                            </Button>
-                          </MuiTooltip>
-                        ) : item.matched ? (
-                          <MuiTooltip title="该用户未填写邮箱，请到用户管理补全">
-                            <span><Button size="small" variant="outlined" disabled sx={{ textTransform: 'none' }}>无邮箱</Button></span>
-                          </MuiTooltip>
+                        {canRemind || canAssociate ? (
+                          <Box sx={{
+                            position: 'relative', display: 'inline-flex', alignItems: 'center',
+                            justifyContent: 'center', minWidth: 140, minHeight: 28,
+                          }}>
+                            <MuiTooltip describeChild title={canRemind
+                              ? (item.emailMasked || item.email || '发送设备提醒')
+                              : `关联 ${item.unlinkedCount} 台未绑定账号的设备`}>
+                              <Button size="small" onClick={() => canRemind ? void openReminder(item.userName) : openAssociate(item)}
+                                sx={{ minWidth: 84, whiteSpace: 'nowrap', py: 0.25 }}>
+                                {canRemind ? '发送提醒' : '关联账号'}
+                              </Button>
+                            </MuiTooltip>
+                            {canRemind && canAssociate && (
+                              <Button size="small" aria-label={`${item.userName}的更多操作`} aria-haspopup="menu"
+                                aria-expanded={rankingMenu?.item.userName === item.userName}
+                                onClick={(event) => setRankingMenu({ anchor: event.currentTarget, item })}
+                                sx={{ position: 'absolute', right: 0, minWidth: 28, px: 0, color: 'text.secondary' }}>
+                                <ExpandMoreIcon fontSize="small" />
+                              </Button>
+                            )}
+                          </Box>
                         ) : (
-                          <MuiTooltip title="选择对应的登录用户进行关联">
-                            <Button size="small" variant="outlined" color="warning" onClick={() => openAssociate(item)} sx={{ textTransform: 'none' }}>
-                              关联
-                            </Button>
-                          </MuiTooltip>
+                          <Typography component="span" variant="caption" color="text.secondary">
+                            {item.matched ? '未填邮箱' : '未关联账号'}
+                          </Typography>
                         )}
                       </TableCell>
                     )}
                   </TableRow>
-                ))}
+                   );
+                 })}
               </TableBody>
-            </Table>
+             </Table>
+               </TableContainer>
+             <Menu anchorEl={rankingMenu?.anchor} open={!!rankingMenu} onClose={() => setRankingMenu(null)}
+               anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+               <MenuItem onClick={() => {
+                 if (!rankingMenu) return;
+                 const { item } = rankingMenu;
+                 setRankingMenu(null);
+                 openAssociate(item);
+               }}>关联账号</MenuItem>
+             </Menu>
             <PaginationFooter
               count={ranking.length}
               page={rankSafePage}
@@ -594,7 +629,7 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
                     }
                     secondary={
                       <Typography variant="caption" color="text.secondary">
-                        {log.detail} · {log.createdAt}
+                        {log.detail}{log.operatorUsername && ` · 操作人：${log.operatorUsername}`} · {log.createdAt}
                       </Typography>
                     }
                   />
@@ -687,7 +722,7 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
           {associateTarget && (
             <>
               <Typography variant="body2" sx={{ mb: 2 }}>
-                使用人「<b>{associateTarget.userName}</b>」名下有 <b>{associateTarget.count}</b> 台设备未关联，请选择对应的登录用户：
+                 使用人「<b>{associateTarget.userName}</b>」名下有 <b>{associateTarget.unlinkedCount}</b> 台设备未关联，请选择对应的登录用户：
               </Typography>
               <Autocomplete
                 options={userOptions}
@@ -698,7 +733,7 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
                 sx={{ mb: 1 }}
               />
               <Alert severity="info" sx={{ mt: 1 }}>
-                确认后将：① 把该使用人名下 {associateTarget.count} 台设备关联到所选用户；② 若所选用户未设置中文姓名，将自动把「{associateTarget.userName}」写入其中文姓名。
+                 确认后将：① 把该使用人名下 {associateTarget.unlinkedCount} 台尚未关联的设备关联到所选用户；② 若所选用户未设置中文姓名，将自动把「{associateTarget.userName}」写入其中文姓名。
               </Alert>
             </>
           )}

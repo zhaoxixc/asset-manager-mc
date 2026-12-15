@@ -56,6 +56,9 @@ export class MailService {
       host: c.host,
       port: c.port,
       secure: c.secure,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 30_000,
       auth: { user: c.user, pass: c.pass },
     });
     await transporter.sendMail({ from: this.buildFrom(c), to, subject, html });

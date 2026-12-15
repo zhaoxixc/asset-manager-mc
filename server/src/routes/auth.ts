@@ -20,15 +20,19 @@ export function createAuthRouter(db: Database, ldapService: LdapService | null):
 
   /** POST /api/auth/login - 登录（无需鉴权） */
   router.post('/login', async (req: Request, res: Response) => {
-    const { username, password } = req.body;
+    const { username, password } = req.body || {};
 
-    if (!username || !password) {
+    if (typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password) {
       res.status(400).json(error(40000, '用户名和密码不能为空'));
       return;
     }
 
     const ip = req.clientIp || req.ip || req.socket.remoteAddress || 'unknown';
     const name = username.trim();
+    const logFailure = (detail: string, userId?: unknown) => {
+      const id = userId ?? db.get('SELECT id FROM users WHERE username = ?', [name])?.id ?? '';
+      auditLogService.create({ userId: String(id), username: name.slice(0, 256), action: '登录失败', resource: 'auth', detail, ip });
+    };
 
     // LDAP权威模式：启用LDAP时优先走LDAP认证
     if (ldapService && config.ldap.enabled) {
@@ -37,7 +41,12 @@ export function createAuthRouter(db: Database, ldapService: LdapService | null):
 
         if (ldapUser) {
           // LDAP认证成功，检查本地是否已有此用户
-          let localUser = db.get('SELECT * FROM users WHERE username = ? AND status = ?', [name, 'active']) as Record<string, unknown> | undefined;
+          let localUser = db.get('SELECT * FROM users WHERE username = ?', [name]);
+          if (localUser && localUser.status !== 'active') {
+            logFailure('账号已停用', localUser.id);
+            res.status(401).json(error(40100, '用户名或密码错误'));
+            return;
+          }
 
           if (!localUser) {
             // 自动创建本地用户，默认角色为 LDAP 配置的 defaultRole
@@ -58,10 +67,10 @@ export function createAuthRouter(db: Database, ldapService: LdapService | null):
             // 更新本地用户密码（保持同步）、真实姓名、邮箱，并标记为LDAP账号
             const now = getNow();
             if (ldapUser.email) {
-              db.run('UPDATE users SET password = ?, real_name = ?, email = ?, auth_source = ?, updated_at = ? WHERE id = ?',
+              db.run('UPDATE users SET password = ?, real_name = ?, email = ?, auth_source = ?, ldap_out_of_scope = 0, updated_at = ? WHERE id = ?',
                 [hashPassword(password), ldapUser.displayName, ldapUser.email, 'ldap', now, localUser.id as string]);
             } else {
-              db.run('UPDATE users SET password = ?, real_name = ?, auth_source = ?, updated_at = ? WHERE id = ?',
+              db.run('UPDATE users SET password = ?, real_name = ?, auth_source = ?, ldap_out_of_scope = 0, updated_at = ? WHERE id = ?',
                 [hashPassword(password), ldapUser.displayName, 'ldap', now, localUser.id as string]);
             }
             db.scheduleSave();
@@ -98,7 +107,7 @@ export function createAuthRouter(db: Database, ldapService: LdapService | null):
       }
     }
 
-    // LDAP未命中或未启用，回退本地登录
+    // LDAP认证未成功或未启用时，仅本地账号可使用密码登录
     const localResult = authService.login({ username: name, password, ip });
 
     if (localResult.success) {
@@ -109,6 +118,7 @@ export function createAuthRouter(db: Database, ldapService: LdapService | null):
     // 所有方式都失败
     const statusCode = localResult.message.includes('锁定') ? 429 : 401;
     const errCode = statusCode === 429 ? 42900 : 40100;
+    logFailure(localResult.message);
     res.status(statusCode).json(error(errCode, localResult.message));
   });
 

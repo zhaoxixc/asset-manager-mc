@@ -26,6 +26,8 @@ export interface Asset {
   user: string;
   /** 归属登录用户名（使用人下拉选中用户时写入，精确关联用） */
   ownerUsername?: string;
+  linkedOwnerUsername?: string;
+  transferPending?: 0 | 1;
   purchaseDate: string;
   status: string;
   location: string;
@@ -83,6 +85,18 @@ export enum InventoryStatus {
   ABNORMAL = '异常',
 }
 
+export interface LatestInventoryResult {
+  status: InventoryStatus;
+  checkedAt: string | null;
+  checkedBy: string | null;
+}
+
+export const latestInventoryStatusLabels: Record<InventoryStatus, string> = {
+  [InventoryStatus.CHECKED]: '盘点完成',
+  [InventoryStatus.UNCHECKED]: '未盘点',
+  [InventoryStatus.ABNORMAL]: '盘点异常',
+};
+
 /** 盘点记录 */
 export interface InventoryRecord {
   id: string;
@@ -91,6 +105,9 @@ export interface InventoryRecord {
   assetCode: string;
   assetName: string;
   department: string;
+  assetType: string;
+  location: string;
+  assetUser: string;
   status: InventoryStatus;
   remark: string;
   checkedAt: string;
@@ -99,10 +116,15 @@ export interface InventoryRecord {
 }
 
 /** 盘点任务 */
+export type InventoryScope = Record<'department' | 'assetType' | 'location', string[]>;
+
 export interface InventoryTask {
   id: string;
   name: string;
   department: string;
+  assetType: string;
+  location: string;
+  scope?: InventoryScope;
   createdAt: string;
   updatedAt: string;
   records: InventoryRecord[];
@@ -115,6 +137,7 @@ export interface ChangeLog {
   assetName: string;
   action: string;
   detail: string;
+  operatorUsername?: string;
   createdAt: string;
 }
 
@@ -126,8 +149,10 @@ export interface AssetFormData {
   model: string;
   department: string;
   user: string;
-  /** 归属登录用户名（下拉选中用户时写入，自由输入时为空） */
+  /** 归属登录用户名（从下拉列表选中时提交） */
   ownerUsername: string;
+  /** 手填使用人时，由服务端仅在唯一匹配的情况下绑定账号 */
+  matchOwnerByName?: boolean;
   purchaseDate: string;
   status: string;
   location: string;
@@ -180,6 +205,9 @@ export interface User {
   authSource: 'local' | 'ldap';
   role: Role;
   status: UserStatus;
+  /** 管理员设置的状态；LDAP 范围限制不覆盖此设置 */
+  configuredStatus?: UserStatus;
+  ldapOutOfScope?: boolean;
   createdAt: string;
   updatedAt: string;
 }

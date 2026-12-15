@@ -1,6 +1,13 @@
 import ldap from 'ldapjs';
 import { config } from '../config/index.js';
 
+export interface LdapDirectoryUser {
+  uid: string;
+  displayName: string;
+  email: string;
+  isBindAccount: boolean;
+}
+
 export class LdapService {
   private url: string;
   private bindDN: string;
@@ -8,6 +15,7 @@ export class LdapService {
   /** 搜索基址列表：LDAP_SEARCH_BASE 支持 | 或 ; 分隔多个DN（DN本身含逗号，不能用逗号分隔） */
   private searchBases: string[];
   private searchFilter: string;
+  private usernameAttribute: string;
 
   constructor() {
     this.url = config.ldap.url;
@@ -15,10 +23,13 @@ export class LdapService {
     this.bindPassword = config.ldap.bindPassword;
     this.searchBases = config.ldap.searchBase.split(/[|;]/).map((s) => s.trim()).filter(Boolean);
     this.searchFilter = config.ldap.searchFilter;
+    this.usernameAttribute = /\(([\w.-]+)=\{username\}\)/.exec(this.searchFilter)?.[1] || 'uid';
   }
 
   private createClient(): ldap.Client {
-    return ldap.createClient({ url: this.url });
+    const client = ldap.createClient({ url: this.url, timeout: 5000, connectTimeout: 5000 });
+    client.on('error', (err) => console.error('[LDAP] Client error:', err.message));
+    return client;
   }
 
   private bindAdmin(client: ldap.Client): Promise<void> {
@@ -34,58 +45,62 @@ export class LdapService {
         filter,
         scope: 'sub',
         paged: { pageSize: 200 },
-        attributes: ['dn', 'displayName', 'cn', 'sn', 'uid', 'sAMAccountName', 'mail', 'email'],
+        attributes: [...new Set(['dn', 'displayName', 'cn', 'sn', 'uid', 'sAMAccountName', 'mail', 'email', this.usernameAttribute])],
       };
       client.search(base, opts, (err, res) => {
         if (err) { reject(err); return; }
         const entries: ldap.SearchEntry[] = [];
         res.on('searchEntry', (e) => entries.push(e));
         res.on('error', (e) => reject(e));
-        res.on('end', () => resolve(entries));
+        res.on('searchReference', () => reject(new Error('LDAP search returned a referral')));
+        res.on('end', (result) => {
+          if (result?.status !== 0) {
+            reject(new Error(`LDAP search ended with status ${result?.status}`));
+            return;
+          }
+          resolve(entries);
+        });
       });
     });
   }
 
   private getAttr(entry: ldap.SearchEntry, name: string): string {
-    const attr = entry.attributes.find((a) => a.type === name);
+    const attr = entry.attributes.find((a) => a.type.toLowerCase() === name.toLowerCase());
     return attr && attr.vals && attr.vals.length > 0 ? attr.vals[0] : '';
   }
 
   /**
-   * 拉取LDAP中的全部用户（用于管理员手动同步）
-   * 依次搜索所有基址，按DN去重合并
+   * 拉取所有配置基址下的完整名单；查询失败返回 null，和成功返回空名单区分。
    */
-  async listUsers(): Promise<{ uid: string; displayName: string; email: string }[]> {
+  async listUsers(): Promise<LdapDirectoryUser[] | null> {
     let client: ldap.Client | null = null;
     try {
+      if (this.searchBases.length === 0) return null;
       client = this.createClient();
       await this.bindAdmin(client);
       const filter = this.searchFilter.replace('{username}', '*');
-      const bindUid = /(?:^|,)uid=([^,]+)/i.exec(this.bindDN)?.[1] || '';
+      const bindUid = /(?:^|,)uid=([^,]+)/i.exec(this.bindDN)?.[1]?.toLowerCase() || '';
       const seen = new Set<string>();
-      const users: { uid: string; displayName: string; email: string }[] = [];
+      const users: LdapDirectoryUser[] = [];
       for (const base of this.searchBases) {
-        try {
-          const entries = await this.searchEntries(client, base, filter);
-          for (const entry of entries) {
-            if (seen.has(entry.dn)) continue;
-            seen.add(entry.dn);
-            const uid = this.getAttr(entry, 'uid') || this.getAttr(entry, 'sAMAccountName');
-            if (!uid || uid === bindUid) continue;
-            users.push({
-              uid,
-              displayName: this.getAttr(entry, 'displayName') || this.getAttr(entry, 'cn') || uid,
-              email: this.getAttr(entry, 'mail') || this.getAttr(entry, 'email') || '',
-            });
-          }
-        } catch (err) {
-          console.error(`[LDAP] Search error on base "${base}":`, (err as Error).message);
+        const entries = await this.searchEntries(client, base, filter);
+        for (const entry of entries) {
+          if (seen.has(entry.dn)) continue;
+          seen.add(entry.dn);
+          const uid = this.getAttr(entry, this.usernameAttribute) || this.getAttr(entry, 'uid') || this.getAttr(entry, 'sAMAccountName');
+          if (!uid) continue;
+          users.push({
+            uid,
+            displayName: this.getAttr(entry, 'displayName') || this.getAttr(entry, 'cn') || uid,
+            email: this.getAttr(entry, 'mail') || this.getAttr(entry, 'email') || '',
+            isBindAccount: uid.toLowerCase() === bindUid || String(entry.dn).toLowerCase() === this.bindDN.toLowerCase(),
+          });
         }
       }
       return users;
     } catch (err) {
       console.error('[LDAP] listUsers failed:', (err as Error).message);
-      return [];
+      return null;
     } finally {
       client?.destroy();
     }

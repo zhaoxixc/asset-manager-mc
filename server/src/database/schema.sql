@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   cn_name TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   auth_source TEXT NOT NULL DEFAULT 'local',
+  ldap_out_of_scope INTEGER NOT NULL DEFAULT 0,
   role TEXT NOT NULL DEFAULT 'user',
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS assets (
 CREATE TABLE IF NOT EXISTS departments (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -49,16 +51,28 @@ CREATE TABLE IF NOT EXISTS departments (
 CREATE TABLE IF NOT EXISTS asset_types (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_asset_types_name ON asset_types(name);
+
+CREATE TABLE IF NOT EXISTS asset_locations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 
 -- 盘点任务表
 CREATE TABLE IF NOT EXISTS inventory_tasks (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   department TEXT NOT NULL DEFAULT '',
+  asset_type TEXT NOT NULL DEFAULT '',
+  location TEXT NOT NULL DEFAULT '',
+  scope_filters TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -71,6 +85,9 @@ CREATE TABLE IF NOT EXISTS inventory_records (
   asset_code TEXT NOT NULL DEFAULT '',
   asset_name TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
+  asset_type TEXT NOT NULL DEFAULT '',
+  location TEXT NOT NULL DEFAULT '',
+  asset_user TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT '未盘点',
   remark TEXT NOT NULL DEFAULT '',
   checked_at TEXT NOT NULL DEFAULT '',
@@ -86,8 +103,77 @@ CREATE TABLE IF NOT EXISTS change_logs (
   asset_name TEXT NOT NULL DEFAULT '',
   action TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT '',
+  operator_username TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
+
+-- 资产扫码链接
+CREATE TABLE IF NOT EXISTS asset_qr_labels (
+  asset_id TEXT PRIMARY KEY NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  token TEXT NOT NULL UNIQUE
+);
+CREATE TRIGGER IF NOT EXISTS delete_asset_qr_label
+AFTER DELETE ON assets FOR EACH ROW
+BEGIN
+  DELETE FROM asset_qr_labels WHERE asset_id = OLD.id;
+END;
+
+-- 长期盘点仅保存每台现存资产的最新结果
+CREATE TABLE IF NOT EXISTS asset_inventory_latest (
+  asset_id TEXT PRIMARY KEY NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('已盘点', '异常')),
+  checked_at TEXT NOT NULL,
+  checked_by TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS delete_asset_inventory_latest
+AFTER DELETE ON assets FOR EACH ROW
+BEGIN
+  DELETE FROM asset_inventory_latest WHERE asset_id = OLD.id;
+END;
+
+-- 资产转交流程及通知
+CREATE TABLE IF NOT EXISTS asset_transfers (
+  id TEXT PRIMARY KEY,
+  asset_id TEXT NOT NULL,
+  asset_code TEXT NOT NULL,
+  asset_name TEXT NOT NULL,
+  asset_type TEXT NOT NULL DEFAULT '',
+  from_user_id TEXT NOT NULL,
+  from_username TEXT NOT NULL,
+  from_name TEXT NOT NULL,
+  to_user_id TEXT NOT NULL,
+  to_username TEXT NOT NULL,
+  to_name TEXT NOT NULL,
+  requester_id TEXT NOT NULL,
+  requester_username TEXT NOT NULL DEFAULT '',
+  requester_name TEXT NOT NULL DEFAULT '',
+  site_origin TEXT NOT NULL DEFAULT '',
+  reviewer_id TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('request', 'direct')),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+  note TEXT NOT NULL DEFAULT '',
+  decision_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  decided_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_transfers_pending
+  ON asset_transfers(asset_id) WHERE status = 'pending';
+
+CREATE TABLE IF NOT EXISTS transfer_notifications (
+  id TEXT PRIMARY KEY,
+  transfer_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  read_at TEXT,
+  email_status TEXT NOT NULL DEFAULT 'none',
+  email_attempts INTEGER NOT NULL DEFAULT 0,
+  email_next_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  email_error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_transfer_notifications_user ON transfer_notifications(user_id, read_at);
+CREATE INDEX IF NOT EXISTS idx_transfer_notifications_mail ON transfer_notifications(email_status, email_next_at);
 
 -- 审计日志表
 CREATE TABLE IF NOT EXISTS audit_logs (

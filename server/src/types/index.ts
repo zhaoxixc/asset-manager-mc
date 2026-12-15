@@ -50,6 +50,9 @@ export interface InventoryTaskRow {
   id: string;
   name: string;
   department: string;
+  asset_type: string;
+  location: string;
+  scope_filters: string;
   created_at: string;
   updated_at: string;
 }
@@ -62,6 +65,9 @@ export interface InventoryRecordRow {
   asset_code: string;
   asset_name: string;
   department: string;
+  asset_type: string;
+  location: string;
+  asset_user: string;
   status: string;
   remark: string;
   checked_at: string;
@@ -76,6 +82,7 @@ export interface ChangeLogRow {
   asset_name: string;
   action: string;
   detail: string;
+  operator_username: string;
   created_at: string;
 }
 

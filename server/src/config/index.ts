@@ -6,6 +6,8 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || 'dev-secret-key',
   /** 数据库路径 */
   dbPath: process.env.DB_PATH || './data/asset-manager.db',
+  /** 可选：固定二维码和转交邮件链接的站点地址 */
+  assetQrBaseUrl: process.env.ASSET_QR_BASE_URL?.trim() || '',
   /** Access Token 过期时间 */
   accessTokenExpiry: '2h',
   /** Refresh Token 过期时间 */

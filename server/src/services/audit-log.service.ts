@@ -24,18 +24,22 @@ export class AuditLogService {
     this.db.scheduleSave();
   }
 
-  list(params: { page: number; pageSize: number; action?: string; username?: string; startDate?: string; endDate?: string }): { items: AuditLogRow[]; total: number } {
+  list(params: { page: number; pageSize: number; action?: string; username?: string; keyword?: string; startDate?: string; endDate?: string }): { items: AuditLogRow[]; total: number } {
     const conditions: string[] = [];
     const values: unknown[] = [];
     if (params.action) { conditions.push('action = ?'); values.push(params.action); }
     if (params.username) { conditions.push('username LIKE ?'); values.push(`%${params.username}%`); }
+    if (params.keyword) { conditions.push('instr(LOWER(detail), LOWER(?)) > 0'); values.push(params.keyword); }
     if (params.startDate) { conditions.push('created_at >= ?'); values.push(params.startDate); }
-    if (params.endDate) { conditions.push('created_at <= ?'); values.push(params.endDate); }
+    if (params.endDate) {
+      conditions.push('created_at <= ?');
+      values.push(/^\d{4}-\d{2}-\d{2}$/.test(params.endDate) ? `${params.endDate} 23:59:59` : params.endDate);
+    }
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const countRow = this.db.get(`SELECT COUNT(*) as count FROM audit_logs ${whereClause}`, values);
     const total = (countRow?.count as number) || 0;
     const offset = (params.page - 1) * params.pageSize;
-    const items = this.db.all(`SELECT * FROM audit_logs ${whereClause} ORDER BY created_at DESC LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
+    const items = this.db.all(`SELECT * FROM audit_logs ${whereClause} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
     return { items: items.map((item) => toCamelCase(item) as AuditLogRow), total };
   }
 
@@ -45,8 +49,11 @@ export class AuditLogService {
     const countRow = this.db.get('SELECT COUNT(*) as count FROM audit_logs WHERE created_at < ?', [cutoff]);
     const deleted = (countRow?.count as number) || 0;
     if (deleted > 0) {
-      this.db.run('DELETE FROM audit_logs WHERE created_at < ?', [cutoff]);
-      this.db.scheduleSave();
+      this.db.transaction(() => {
+        this.db.run('DELETE FROM audit_logs WHERE created_at < ?', [cutoff]);
+        this.create({ userId: '', username: '系统', ip: '', action: '自动清理审计日志', resource: 'audit-logs',
+          detail: `按 ${retentionDays} 天保留规则清理 ${deleted} 条记录` });
+      });
       console.log(`[AuditLog] Cleaned ${deleted} logs older than ${retentionDays} days`);
     }
     return deleted;

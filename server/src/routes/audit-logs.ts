@@ -3,7 +3,8 @@ import { Database } from '../database/index.js';
 import { AuditLogService } from '../services/audit-log.service.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { roleMiddleware } from '../middleware/role.js';
-import { paginate, success } from '../utils/response.js';
+import { error, paginate, success } from '../utils/response.js';
+import { auditRequest } from '../utils/audit-request.js';
 
 export function createAuditLogRouter(db: Database): Router {
   const router = Router();
@@ -26,6 +27,24 @@ export function createAuditLogRouter(db: Database): Router {
     res.json(success(null, '已记录'));
   });
 
+  router.post('/asset-labels', (req, res) => {
+    const { kind, assetIds } = req.body || {};
+    if ((kind !== 'print' && kind !== 'download') || !Array.isArray(assetIds) || !assetIds.length ||
+        assetIds.length > 100 || assetIds.some((id: unknown) => typeof id !== 'string' || !id)) {
+      res.status(400).json(error(40000, '二维码操作参数无效'));
+      return;
+    }
+    const ids = [...new Set<string>(assetIds)];
+    const rows = db.all(`SELECT asset_code FROM assets WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY asset_code`, ids);
+    if (rows.length !== ids.length) {
+      res.status(404).json(error(40400, '所选资产中有记录已不存在'));
+      return;
+    }
+    auditRequest(auditLogService, req, kind === 'print' ? '请求打印资产二维码' : '请求下载资产二维码', 'assets',
+      `${rows.length} 台资产：${rows.map((row) => row.asset_code).join('、')}`);
+    res.json(success(null));
+  });
+
   // 以下路由仅超级管理员
   router.use(roleMiddleware(['super_admin']));
 
@@ -41,11 +60,12 @@ export function createAuditLogRouter(db: Database): Router {
     const pageSize = parseInt(req.query.pageSize as string) || 20;
     const action = req.query.action as string | undefined;
     const username = req.query.username as string | undefined;
+    const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim().slice(0, 256) : '';
     const startDate = req.query.startDate as string | undefined;
     const endDate = req.query.endDate as string | undefined;
 
     const result = auditLogService.list({
-      page, pageSize, action, username, startDate, endDate,
+      page, pageSize, action, username, keyword, startDate, endDate,
     });
 
     res.json(paginate(result.items, result.total, page, pageSize));

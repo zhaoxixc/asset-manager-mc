@@ -4,32 +4,67 @@ import { AssetRow, ChangeLogRow } from '../types/index.js';
 import { toCamelCase } from '../utils/mapper.js';
 import { AuditLogService } from './audit-log.service.js';
 import { CodePrefixService } from './code-prefix.service.js';
+import { recordAssetChange } from '../utils/asset-change-log.js';
+import { AssetTransferService, type TransferActor } from './asset-transfer.service.js';
+import { parseAssetValues } from '../utils/asset-values.js';
 import dayjs from 'dayjs';
 
-function parseJsonArray(val: unknown): string[] {
-  if (Array.isArray(val)) return val.map(String);
-  if (typeof val === 'string') {
-    try { const p = JSON.parse(val); return Array.isArray(p) ? p.map(String) : []; } catch { return val ? [val] : []; }
-  }
-  return [];
-}
-
 function stringifyArray(val: unknown): string {
-  return JSON.stringify(parseJsonArray(val));
+  return JSON.stringify(parseAssetValues(val));
 }
 
 function getNow(): string { return dayjs().format('YYYY-MM-DD HH:mm:ss'); }
 
-function toAssetResponse(row: Record<string, unknown>): AssetRow {
+const ASSET_SORT_FIELDS = new Map<string, string>([
+  ['createdAt', 'created_at'], ['updatedAt', 'updated_at'],
+  ['assetCode', 'asset_code'], ['purchaseDate', 'purchase_date'],
+  ['created_at', 'created_at'], ['updated_at', 'updated_at'],
+  ['asset_code', 'asset_code'], ['purchase_date', 'purchase_date'],
+  ['name', 'name'], ['type', 'type'],
+  ['department', 'department'], ['status', 'status'], ['location', 'location'],
+  ['user', '"user"'], ['wiredMacs', 'wired_macs'], ['wirelessMacs', 'wireless_macs'],
+]);
+
+function assetOrderBy(sortBy?: string, sortOrder?: string): string {
+  const column = ASSET_SORT_FIELDS.get(sortBy || '') || 'created_at';
+  const direction = sortOrder === 'asc' ? 'ASC' : 'DESC';
+  if (column === 'asset_code') return `${column} ${direction}`;
+  return `${column} ${direction}, asset_code ASC`;
+}
+
+function toAssetResponse(row: Record<string, unknown>, includeRemark = true): AssetRow {
   const asset = toCamelCase(row) as AssetRow & {
     wiredMacs?: unknown;
     wirelessMacs?: unknown;
     hostnames?: unknown;
   };
-  asset.wiredMacs = parseJsonArray(asset.wiredMacs);
-  asset.wirelessMacs = parseJsonArray(asset.wirelessMacs);
-  asset.hostnames = parseJsonArray(asset.hostnames);
+  asset.wiredMacs = parseAssetValues(asset.wiredMacs);
+  asset.wirelessMacs = parseAssetValues(asset.wirelessMacs);
+  asset.hostnames = parseAssetValues(asset.hostnames);
+  if (!includeRemark) asset.remark = '';
   return asset;
+}
+
+type AssetQuery = {
+  keyword?: string; user?: string; type?: string; department?: string;
+  status?: string; location?: string; sortBy?: string; sortOrder?: string; includeRemark?: boolean;
+};
+
+function assetFilter(params: AssetQuery) {
+  const conditions: string[] = [];
+  const values: unknown[] = [];
+  if (params.keyword) {
+    const fields = ['name', 'asset_code', '"user"', 'wired_macs', 'wireless_macs', 'hostnames'];
+    if (params.includeRemark !== false) fields.push('remark');
+    conditions.push(`(${fields.map((field) => `${field} LIKE ?`).join(' OR ')})`);
+    values.push(...fields.map(() => `%${params.keyword}%`));
+  }
+  if (params.user) { conditions.push('"user" = ?'); values.push(params.user); }
+  if (params.type) { conditions.push('type = ?'); values.push(params.type); }
+  if (params.department) { conditions.push('department = ?'); values.push(params.department); }
+  if (params.status) { conditions.push('status = ?'); values.push(params.status); }
+  if (params.location) { conditions.push('location LIKE ?'); values.push(`%${params.location}%`); }
+  return { whereClause: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', values };
 }
 
 /** 动态解析使用人与登录用户的关联（存储的owner_username为空时，按 cn_name → real_name → username 匹配启用用户） */
@@ -52,46 +87,41 @@ function enrichOwnerUsername(db: Database, rows: Record<string, unknown>[]): voi
   }
 }
 
+export class AssetUpdateError extends Error {
+  constructor(readonly status: 400 | 403 | 409, message: string) { super(message); }
+}
+
 export class AssetService {
   private db: Database;
   private auditLogService: AuditLogService;
   private codePrefixService: CodePrefixService;
   constructor(db: Database, auditLogService: AuditLogService) { this.db = db; this.auditLogService = auditLogService; this.codePrefixService = new CodePrefixService(db, auditLogService); }
 
-  list(params: { page: number; pageSize: number; keyword?: string; user?: string; type?: string; department?: string; status?: string; location?: string; sortBy?: string; sortOrder?: string }): { items: AssetRow[]; total: number } {
-    const conditions: string[] = [];
-    const values: unknown[] = [];
-    if (params.keyword) { conditions.push('(name LIKE ? OR asset_code LIKE ? OR "user" LIKE ? OR remark LIKE ? OR wired_macs LIKE ? OR wireless_macs LIKE ? OR hostnames LIKE ?)'); const kw = `%${params.keyword}%`; values.push(kw, kw, kw, kw, kw, kw, kw); }
-    if (params.user) { conditions.push('"user" = ?'); values.push(params.user); }
-    if (params.type) { conditions.push('type = ?'); values.push(params.type); }
-    if (params.department) { conditions.push('department = ?'); values.push(params.department); }
-    if (params.status) { conditions.push('status = ?'); values.push(params.status); }
-    if (params.location) { conditions.push('location LIKE ?'); values.push(`%${params.location}%`); }
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    // 支持camelCase和snake_case的排序字段映射
-    const sortFieldMap: Record<string, string> = {
-      'createdAt': 'created_at', 'updatedAt': 'updated_at',
-      'assetCode': 'asset_code', 'purchaseDate': 'purchase_date',
-      'name': 'name', 'created_at': 'created_at', 'updated_at': 'updated_at',
-      'asset_code': 'asset_code', 'purchase_date': 'purchase_date',
-      'type': 'type', 'department': 'department', 'status': 'status',
-      'location': 'location', 'user': '"user"',
-      'wiredMacs': 'wired_macs', 'wirelessMacs': 'wireless_macs',
-    };
-    const allowedSortFields = Object.values(sortFieldMap);
-    const mappedSortBy = sortFieldMap[params.sortBy || ''] || 'created_at';
-    const sortBy = allowedSortFields.includes(mappedSortBy) ? mappedSortBy : 'created_at';
-    const sortOrder = params.sortOrder === 'asc' ? 'ASC' : 'DESC';
+  list(params: AssetQuery & { page: number; pageSize: number }): { items: AssetRow[]; total: number } {
+    const { whereClause, values } = assetFilter(params);
     const countRow = this.db.get(`SELECT COUNT(*) as count FROM assets ${whereClause}`, values);
     const total = (countRow?.count as number) || 0;
     const offset = (params.page - 1) * params.pageSize;
-    const items = this.db.all(`SELECT * FROM assets ${whereClause} ORDER BY ${sortBy} ${sortOrder} LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
+    const items = this.db.all(`SELECT *, owner_username AS linked_owner_username,
+      EXISTS(SELECT 1 FROM asset_transfers WHERE asset_id = assets.id AND status = 'pending') AS transfer_pending
+      FROM assets ${whereClause} ORDER BY ${assetOrderBy(params.sortBy, params.sortOrder)} LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
     enrichOwnerUsername(this.db, items);
-    return { items: items.map(toAssetResponse), total };
+    return { items: items.map((item) => toAssetResponse(item, params.includeRemark)), total };
   }
 
   getById(id: string): AssetRow | null {
     const row = this.db.get('SELECT * FROM assets WHERE id = ?', [id]);
+    return row ? toAssetResponse(row) : null;
+  }
+
+  getViewDetails(id: string, includeRemark: boolean) {
+    const asset = this.getById(id);
+    return asset && (includeRemark ? asset : { ...asset, remark: '' });
+  }
+
+  getScanDetails(id: string) {
+    const row = this.db.get(`SELECT asset_code, name, type, model, department, "user", purchase_date,
+      status, location, wired_macs, wireless_macs, hostnames, created_at, updated_at FROM assets WHERE id = ?`, [id]);
     return row ? toAssetResponse(row) : null;
   }
 
@@ -105,6 +135,20 @@ export class AssetService {
     const def = this.db.get("SELECT prefix, suffix FROM code_prefixes WHERE department = ''") as Record<string, unknown> | undefined;
     if (def) return { prefix: String(def.prefix), suffix: String(def.suffix || '') };
     return { prefix: 'ZC', suffix: '' };
+  }
+
+  private matchTypedOwner(value: string): { user: string; ownerUsername: string } | undefined {
+    const name = value.trim();
+    if (!name) return undefined;
+    const matches = this.db.all(`SELECT username, cn_name, real_name FROM users
+      WHERE status = 'active' AND ldap_out_of_scope = 0
+        AND (TRIM(cn_name) = ? OR TRIM(real_name) = ? OR username = ?) LIMIT 2`, [name, name, name]);
+    if (matches.length !== 1) return undefined;
+    const match = matches[0];
+    return {
+      user: String(match.cn_name || '').trim() || String(match.real_name || '').trim() || String(match.username),
+      ownerUsername: String(match.username),
+    };
   }
 
   create(data: Record<string, unknown>, userId: string, username: string, ip: string): AssetRow {
@@ -126,54 +170,105 @@ export class AssetService {
     const wiredMacs = stringifyArray(data.wiredMacs);
     const wirelessMacs = stringifyArray(data.wirelessMacs);
     const hostnames = stringifyArray(data.hostnames);
-    this.db.run(
-      `INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, remark, wired_macs, wireless_macs, hostnames, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, assetCode, data.name || '', data.type || '其他', data.model || '', data.department || '', data.user || '', data.ownerUsername || '', data.purchaseDate || '', data.status || '在用', data.location || '', data.remark || '', wiredMacs, wirelessMacs, hostnames, now, now]
-    );
-    this.addChangeLog(assetCode, String(data.name), '新增', `新增资产：${data.name}`);
-    this.auditLogService.create({ userId, username, action: '新增资产', resource: 'assets', detail: `新增资产：${data.name}(${assetCode})`, ip });
-    this.db.scheduleSave();
+    const matched = data.matchOwnerByName === true && !data.ownerUsername && typeof data.user === 'string'
+      ? this.matchTypedOwner(data.user) : undefined;
+    const user = matched?.user ?? (data.user || '');
+    const owner = matched?.ownerUsername ?? (data.ownerUsername || '');
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, remark, wired_macs, wireless_macs, hostnames, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, assetCode, data.name || '', data.type || '其他', data.model || '', data.department || '', user, owner, data.purchaseDate || '', data.status || '在用', data.location || '', data.remark || '', wiredMacs, wirelessMacs, hostnames, now, now]
+      );
+      recordAssetChange(this.db, assetCode, data.name, '新增', `新增资产：${data.name}`, username);
+      this.auditLogService.create({ userId, username, action: '新增资产', resource: 'assets',
+        detail: `新增资产：${data.name}(${assetCode})${matched ? `；使用人：${user}；归属账号：${owner}` : ''}`, ip });
+    });
     return this.getById(id)!;
   }
 
-  update(id: string, data: Record<string, unknown>, userId: string, username: string, ip: string): AssetRow | null {
+  update(id: string, data: Record<string, unknown>, actor: TransferActor): AssetRow | null {
     const existing = this.db.get('SELECT * FROM assets WHERE id = ?', [id]) as Record<string, unknown> | undefined;
     if (!existing) return null;
+    const currentCode = String(existing.asset_code);
+    const currentUser = String(existing.user ?? '');
+    const currentOwner = String(existing.owner_username ?? '');
+    if ([data.assetCode, data.user, data.ownerUsername].some((value) => value != null && typeof value !== 'string')) {
+      throw new AssetUpdateError(400, '资产编号、使用人和归属账号必须是文本');
+    }
+    const assetCode = typeof data.assetCode === 'string' ? data.assetCode.trim() : currentCode;
+    const typedUser = typeof data.user === 'string' ? data.user.trim() : currentUser;
+    const explicitOwner = typeof data.ownerUsername === 'string' ? data.ownerUsername.trim() : undefined;
+    const matchRequested = data.matchOwnerByName === true && !explicitOwner && typeof data.user === 'string';
+    const matched = matchRequested ? this.matchTypedOwner(typedUser) : undefined;
+    const user = matched?.user ?? typedUser;
+    const owner = matched?.ownerUsername ?? (matchRequested ? '' :
+      explicitOwner ?? (user === currentUser ? currentOwner : ''));
+    if (assetCode !== currentCode) {
+      if (actor.role !== 'super_admin') throw new AssetUpdateError(403, '只有超级管理员可以修改资产编号');
+      if (!assetCode) throw new AssetUpdateError(400, '资产编号不能为空');
+      if (this.db.get('SELECT id FROM assets WHERE asset_code = ? AND id <> ?', [assetCode, id])) {
+        throw new AssetUpdateError(409, `资产编号「${assetCode}」已存在`);
+      }
+    }
+    if ((user !== currentUser || owner !== currentOwner) && (currentUser || currentOwner) && actor.role !== 'super_admin') {
+      throw new AssetUpdateError(409, '更换已有资产的使用人请通过资产转交办理');
+    }
+    if (owner !== currentOwner && owner &&
+        !this.db.get("SELECT id FROM users WHERE username = ? AND status = 'active' AND ldap_out_of_scope = 0", [owner])) {
+      throw new AssetUpdateError(400, '所选归属账号不存在或未启用，请重新选择');
+    }
     const now = getNow();
     const wiredMacs = stringifyArray(data.wiredMacs ?? existing.wired_macs);
     const wirelessMacs = stringifyArray(data.wirelessMacs ?? existing.wireless_macs);
     const hostnames = stringifyArray(data.hostnames ?? existing.hostnames);
-    this.db.run(
-      `UPDATE assets SET name = ?, type = ?, model = ?, department = ?, "user" = ?, owner_username = ?, purchase_date = ?, status = ?, location = ?, remark = ?, wired_macs = ?, wireless_macs = ?, hostnames = ?, updated_at = ? WHERE id = ?`,
-      [String(data.name ?? existing.name), String(data.type ?? existing.type), String(data.model ?? existing.model), String(data.department ?? existing.department), String(data.user ?? existing.user), String(data.ownerUsername ?? existing.owner_username ?? ''), String(data.purchaseDate ?? existing.purchase_date), String(data.status ?? existing.status), String(data.location ?? existing.location), String(data.remark ?? existing.remark), wiredMacs, wirelessMacs, hostnames, now, id]
-    );
-    if (existing.status !== String(data.status ?? existing.status)) {
-      this.addChangeLog(existing.asset_code as string, String(data.name ?? existing.name), '状态变更', `状态从"${existing.status}"变为"${data.status ?? existing.status}"`);
-    } else {
-      this.addChangeLog(existing.asset_code as string, String(data.name ?? existing.name), '编辑', `编辑资产：${data.name ?? existing.name}`);
-    }
-    this.auditLogService.create({ userId, username, action: '编辑资产', resource: 'assets', detail: `编辑资产：${data.name ?? existing.name}(${existing.asset_code})`, ip });
-    this.db.scheduleSave();
+    this.db.transaction(() => {
+      this.db.run(
+        `UPDATE assets SET asset_code = ?, name = ?, type = ?, model = ?, department = ?, "user" = ?, owner_username = ?, purchase_date = ?, status = ?, location = ?, remark = ?, wired_macs = ?, wireless_macs = ?, hostnames = ?, updated_at = ? WHERE id = ?`,
+        [assetCode, String(data.name ?? existing.name), String(data.type ?? existing.type), String(data.model ?? existing.model), String(data.department ?? existing.department), user, owner, String(data.purchaseDate ?? existing.purchase_date), String(data.status ?? existing.status), String(data.location ?? existing.location), String(data.remark ?? existing.remark), wiredMacs, wirelessMacs, hostnames, now, id]
+      );
+      if (owner !== currentOwner) new AssetTransferService(this.db).cancelPendingForOwnershipChange(actor, id);
+      const updated = this.db.get('SELECT * FROM assets WHERE id = ?', [id])!;
+      const fields = {
+        asset_code: '资产编号', name: '名称', type: '类型', model: '型号', department: '部门', user: '使用人',
+        owner_username: '归属账号', purchase_date: '购入日期', status: '状态', location: '位置',
+        remark: '备注', wired_macs: '有线 MAC', wireless_macs: '无线 MAC', hostnames: '主机名',
+      };
+      const arrayFields = new Set(['wired_macs', 'wireless_macs', 'hostnames']);
+      const privateFields = new Set(['remark', ...arrayFields]);
+      const changed = Object.entries(fields).flatMap(([key, label]) => {
+        if (arrayFields.has(key) ? stringifyArray(existing[key]) === stringifyArray(updated[key]) : existing[key] === updated[key]) return [];
+        return [privateFields.has(key) ? `${label}已更新` : `${label}：${existing[key] || '未设置'} → ${updated[key] || '未设置'}`];
+      });
+      const detail = changed.join('；');
+      if (detail) {
+        recordAssetChange(this.db, assetCode, updated.name,
+          existing.status !== updated.status ? '状态变更' : '编辑', detail, actor.username);
+      }
+      this.auditLogService.create({ userId: actor.id, username: actor.username, action: '编辑资产', resource: 'assets',
+        detail: `${updated.name}(${assetCode})：${detail || '未更改资产字段'}`, ip: actor.ip });
+    });
     return this.getById(id);
   }
 
   delete(id: string, userId: string, username: string, ip: string): boolean {
     const existing = this.db.get('SELECT * FROM assets WHERE id = ?', [id]) as Record<string, unknown> | undefined;
     if (!existing) return false;
-    this.db.run('DELETE FROM assets WHERE id = ?', [id]);
-    this.addChangeLog(existing.asset_code as string, existing.name as string, '删除', `删除资产：${existing.name}`);
-    this.auditLogService.create({ userId, username, action: '删除资产', resource: 'assets', detail: `删除资产：${existing.name}(${existing.asset_code})`, ip });
-    this.db.scheduleSave();
+    this.db.transaction(() => {
+      this.db.run('DELETE FROM assets WHERE id = ?', [id]);
+      recordAssetChange(this.db, existing.asset_code, existing.name, '删除', `删除资产：${existing.name}`, username);
+      this.auditLogService.create({ userId, username, action: '删除资产', resource: 'assets', detail: `删除资产：${existing.name}(${existing.asset_code})`, ip });
+    });
     return true;
   }
 
   batchDelete(ids: string[], userId: string, username: string, ip: string): { deleted: number } {
     const placeholders = ids.map(() => '?').join(',');
     const assets = this.db.all(`SELECT * FROM assets WHERE id IN (${placeholders})`, ids);
-    this.db.run(`DELETE FROM assets WHERE id IN (${placeholders})`, ids);
-    for (const asset of assets) { this.addChangeLog(asset.asset_code as string, asset.name as string, '删除', `批量删除资产：${asset.name}`); }
-    this.auditLogService.create({ userId, username, action: '批量删除资产', resource: 'assets', detail: `批量删除 ${assets.length} 条资产`, ip });
-    this.db.scheduleSave();
+    this.db.transaction(() => {
+      this.db.run(`DELETE FROM assets WHERE id IN (${placeholders})`, ids);
+      for (const asset of assets) recordAssetChange(this.db, asset.asset_code, asset.name, '删除', `批量删除资产：${asset.name}`, username);
+      this.auditLogService.create({ userId, username, action: '批量删除资产', resource: 'assets', detail: `批量删除 ${assets.length} 条资产：${assets.map((asset) => asset.asset_code).join('、')}`, ip });
+    });
     return { deleted: assets.length };
   }
 
@@ -215,7 +310,7 @@ export class AssetService {
           }
           this.db.run(`INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, remark, wired_macs, wireless_macs, hostnames, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [id, assetCode, String(data.name), String(data.type), String(data.model || ''), String(data.department || ''), String(data.user || ''), ownerUsername, String(data.purchaseDate || ''), String(data.status), String(data.location || ''), String(data.remark || ''), wiredMacs, wirelessMacs, hostnames, now, now]);
-          this.addChangeLog(assetCode, String(data.name), '新增', `导入资产：${data.name}`);
+          recordAssetChange(this.db, assetCode, data.name, '导入', `导入资产：${data.name}`, username);
           success++;
         } catch (err) { fail++; errors.push(`第${i + 1}行：导入失败 - ${(err as Error).message}`); }
       }
@@ -224,32 +319,11 @@ export class AssetService {
     return { success, fail, errors };
   }
 
-  listAll(params?: { keyword?: string; user?: string; type?: string; department?: string; status?: string; location?: string; sortBy?: string; sortOrder?: string }): AssetRow[] {
-    const conditions: string[] = [];
-    const values: unknown[] = [];
-    if (params?.keyword) { conditions.push('(name LIKE ? OR asset_code LIKE ? OR "user" LIKE ? OR remark LIKE ? OR wired_macs LIKE ? OR wireless_macs LIKE ? OR hostnames LIKE ?)'); const kw = `%${params.keyword}%`; values.push(kw, kw, kw, kw, kw, kw, kw); }
-    if (params?.user) { conditions.push('"user" = ?'); values.push(params.user); }
-    if (params?.type) { conditions.push('type = ?'); values.push(params.type); }
-    if (params?.department) { conditions.push('department = ?'); values.push(params.department); }
-    if (params?.status) { conditions.push('status = ?'); values.push(params.status); }
-    if (params?.location) { conditions.push('location LIKE ?'); values.push(`%${params.location}%`); }
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const sortFieldMap: Record<string, string> = {
-      'createdAt': 'created_at', 'updatedAt': 'updated_at',
-      'assetCode': 'asset_code', 'purchaseDate': 'purchase_date',
-      'name': 'name', 'created_at': 'created_at', 'updated_at': 'updated_at',
-      'asset_code': 'asset_code', 'purchase_date': 'purchase_date',
-      'type': 'type', 'department': 'department', 'status': 'status',
-      'location': 'location', 'user': '"user"',
-      'wiredMacs': 'wired_macs', 'wirelessMacs': 'wireless_macs',
-    };
-    const allowedSortFields = Object.values(sortFieldMap);
-    const mappedSortBy = sortFieldMap[params?.sortBy || ''] || 'created_at';
-    const sortBy = allowedSortFields.includes(mappedSortBy) ? mappedSortBy : 'created_at';
-    const sortOrder = params?.sortOrder === 'asc' ? 'ASC' : 'DESC';
-    const items = this.db.all(`SELECT * FROM assets ${whereClause} ORDER BY ${sortBy} ${sortOrder}`, values);
+  listAll(params: AssetQuery = {}): AssetRow[] {
+    const { whereClause, values } = assetFilter(params);
+    const items = this.db.all(`SELECT * FROM assets ${whereClause} ORDER BY ${assetOrderBy(params.sortBy, params.sortOrder)}`, values);
     enrichOwnerUsername(this.db, items);
-    return items.map(toAssetResponse);
+    return items.map((item) => toAssetResponse(item, params.includeRemark));
   }
 
   getChangeLogs(params: { page: number; pageSize: number; assetCode?: string }): { items: ChangeLogRow[]; total: number } {
@@ -259,12 +333,8 @@ export class AssetService {
     const countRow = this.db.get(`SELECT COUNT(*) as count FROM change_logs ${whereClause}`, values);
     const total = (countRow?.count as number) || 0;
     const offset = (params.page - 1) * params.pageSize;
-    const items = this.db.all(`SELECT * FROM change_logs ${whereClause} ORDER BY created_at DESC LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
+    const items = this.db.all(`SELECT * FROM change_logs ${whereClause} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
     return { items: items.map((item) => toCamelCase(item) as ChangeLogRow), total };
   }
 
-  private addChangeLog(assetCode: string, assetName: string, action: string, detail: string): void {
-    const now = getNow();
-    this.db.run(`INSERT INTO change_logs (id, asset_code, asset_name, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)`, [uuidv4(), assetCode, assetName, action, detail, now]);
-  }
 }

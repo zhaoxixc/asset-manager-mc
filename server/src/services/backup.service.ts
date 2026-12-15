@@ -9,17 +9,17 @@ export class BackupService {
 
   /** 导出数据库备份 */
   exportBackup(userId: string, username: string, ip: string): Buffer {
-    // 先保存当前内存状态到磁盘
-    this.db.saveToFile();
-    // 从内存数据库导出
-    const data = this.db.getDb().export();
-    const buffer = Buffer.from(data);
     this.auditLogService.create({ userId, username, action: '导出备份', resource: 'backup', detail: '导出数据库备份', ip });
-    return buffer;
+    this.db.saveToFile();
+    return Buffer.from(this.db.getDb().export());
   }
 
   /** 从备份文件恢复数据库 */
   async restoreBackup(tempFilePath: string, userId: string, username: string, ip: string): Promise<{ success: boolean; message: string }> {
+    const fail = (message: string) => {
+      this.auditLogService.create({ userId, username, action: '恢复备份失败', resource: 'backup', detail: message, ip });
+      return { success: false, message };
+    };
     try {
       // 1. 读取备份文件
       const backupBuffer = readFileSync(tempFilePath);
@@ -32,31 +32,36 @@ export class BackupService {
         const tables = testDb.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='users'");
         if (!tables.length) {
           testDb.close();
-          return { success: false, message: '备份文件无效：缺少必要的数据表' };
+          return fail('备份文件无效：缺少必要的数据表');
         }
         testDb.close();
       } catch {
         if (testDb) testDb.close();
-        return { success: false, message: '备份文件不是有效的数据库文件' };
+        return fail('备份文件不是有效的数据库文件');
       }
 
-      // 3. 先保存当前数据库状态（安全备份）
+      // 恢复业务数据时按日志 ID 合并历史，避免回滚到旧备份时丢失日志。
+      const oldAudit = this.db.all('SELECT id, user_id, username, action, resource, detail, ip, created_at FROM audit_logs ORDER BY rowid');
+      const oldChanges = this.db.all('SELECT id, asset_code, asset_name, action, detail, operator_username, created_at FROM change_logs ORDER BY rowid');
       this.db.saveToFile();
-
-      // 4. 使用 reinitializeFromBuffer 从备份数据恢复
-      await this.db.reinitializeFromBuffer(backupBuffer);
-
-      // 5. 记录审计日志
-      this.auditLogService.create({ userId, username, action: '恢复备份', resource: 'backup', detail: '从备份文件恢复数据库', ip });
-
-      // 6. 清理临时文件
-      try { unlinkSync(tempFilePath); } catch { /* 忽略清理失败 */ }
-
+      await this.db.reinitializeFromBuffer(backupBuffer, () => {
+        this.db.transaction(() => {
+          for (const row of oldAudit) {
+            this.db.run(`INSERT OR IGNORE INTO audit_logs (id, user_id, username, action, resource, detail, ip, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [row.id, row.user_id, row.username, row.action, row.resource, row.detail, row.ip, row.created_at]);
+          }
+          for (const row of oldChanges) {
+            this.db.run(`INSERT OR IGNORE INTO change_logs (id, asset_code, asset_name, action, detail, operator_username, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)`, [row.id, row.asset_code, row.asset_name, row.action, row.detail, row.operator_username, row.created_at]);
+          }
+          this.auditLogService.create({ userId, username, action: '恢复备份', resource: 'backup', detail: '从备份恢复数据库，已合并原有审计和资产变动记录', ip });
+        });
+      });
       return { success: true, message: '数据恢复成功' };
     } catch (err) {
-      // 清理临时文件
+      return fail(`恢复失败：${(err as Error).message}`);
+    } finally {
       try { unlinkSync(tempFilePath); } catch { /* 忽略 */ }
-      return { success: false, message: `恢复失败：${(err as Error).message}` };
     }
   }
 }

@@ -8,13 +8,17 @@ import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/ico
 import useAuthStore from '../store/useAuthStore';
 import api from '../services/api';
 import { AssetTypeItem } from '../types';
+import CatalogPositionInput, { useCatalogOrder } from './CatalogPositionInput';
 
 interface AssetTypeManagerProps {
   globalSearch: string;
 }
 
-/** 资产类型管理组件 */
-const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
+/** 资产类型和位置预设共用同一套管理交互 */
+const AssetCatalogManager: React.FC<{ kind: 'type' | 'location' }> = ({ kind }) => {
+  const isLocation = kind === 'location';
+  const label = isLocation ? '位置' : '类型';
+  const endpoint = isLocation ? '/asset-locations' : '/asset-types';
   const [types, setTypes] = useState<AssetTypeItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const { hasPermission } = useAuthStore();
@@ -27,11 +31,13 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
   const [typeName, setTypeName] = useState<string>('');
   const [typeError, setTypeError] = useState<string>('');
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({ open: false, message: '', severity: 'success' });
+  const { savingOrder, move } = useCatalogOrder<AssetTypeItem>(endpoint, setTypes,
+    (message) => setSnackbar({ open: true, message, severity: 'error' }));
 
   const fetchTypes = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/asset-types');
+      const res = await api.get(endpoint);
       setTypes(res.data.data || []);
     } catch {
       setTypes([]);
@@ -42,7 +48,7 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
 
   useEffect(() => {
     fetchTypes();
-  }, []);
+  }, [endpoint]);
 
   const handleAdd = () => {
     setEditingTypeId('');
@@ -59,12 +65,15 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
   };
 
   const handleDelete = async (id: string, name: string, assetCount: number) => {
-    const msg = assetCount > 0
-      ? `该类型下有 ${assetCount} 条资产，确定要删除吗？删除后资产将失去类型归属。`
-      : `确定要删除资产类型"${name}"吗？`;
+    let msg = `确定要删除资产${label}「${name}」吗？`;
+    if (assetCount > 0) {
+      msg += isLocation
+        ? `该位置仍有 ${assetCount} 条资产；删除预设会保留这些资产的原位置。`
+        : `该类型下有 ${assetCount} 条资产，删除后资产将失去类型归属。`;
+    }
     if (window.confirm(msg)) {
       try {
-        await api.delete(`/asset-types/${id}`);
+        await api.delete(`${endpoint}/${id}`);
         setSnackbar({ open: true, message: '删除成功', severity: 'success' });
         fetchTypes();
       } catch {
@@ -75,19 +84,19 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
 
   const handleSubmit = async () => {
     if (!typeName.trim()) {
-      setTypeError('资产类型名称不能为空');
+      setTypeError(`资产${label}名称不能为空`);
       return;
     }
     const duplicate = types.some((t) => t.name === typeName.trim() && t.id !== editingTypeId);
     if (duplicate) {
-      setTypeError('资产类型名称已存在');
+      setTypeError(`资产${label}名称已存在`);
       return;
     }
     try {
       if (editingTypeId) {
-        await api.put(`/asset-types/${editingTypeId}`, { name: typeName.trim() });
+        await api.put(`${endpoint}/${editingTypeId}`, { name: typeName.trim() });
       } else {
-        await api.post('/asset-types', { name: typeName.trim() });
+        await api.post(endpoint, { name: typeName.trim() });
       }
       setDialogOpen(false);
       setSnackbar({ open: true, message: '操作成功', severity: 'success' });
@@ -104,9 +113,12 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
     <Box>
       <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5, '&:last-child': { pb: 1.5 } }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>资产类型列表（共 {types.length} 个类型）</Typography>
+          <Box>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>资产{label}列表（共 {types.length} 个{label}）</Typography>
+            <Typography variant="caption" color="text.secondary">修改序号后按回车或移出输入框，即可调整顺序。</Typography>
+          </Box>
           <Tooltip title={!canCreate ? '您没有操作权限' : ''}>
-            <span><Button variant="contained" size="small" startIcon={<AddIcon />} onClick={handleAdd} disabled={!canCreate} sx={{ textTransform: 'none' }}>新增类型</Button></span>
+            <span><Button variant="contained" size="small" startIcon={<AddIcon />} onClick={handleAdd} disabled={!canCreate} sx={{ textTransform: 'none' }}>新增{label}</Button></span>
           </Tooltip>
         </CardContent>
       </Card>
@@ -118,7 +130,8 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 600 }}>类型名称</TableCell>
+                  <TableCell sx={{ fontWeight: 600, width: 104 }} align="center">序号</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>{label}名称</TableCell>
                   <TableCell sx={{ fontWeight: 600 }} align="center">资产数量</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>创建时间</TableCell>
                   <TableCell sx={{ fontWeight: 600 }} align="center">操作</TableCell>
@@ -126,8 +139,12 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
               </TableHead>
               <TableBody>
                 {types.length > 0 ? (
-                  types.map((type) => (
+                  types.map((type, index) => (
                     <TableRow key={type.id} hover>
+                      <TableCell align="center">
+                        <CatalogPositionInput name={type.name} position={index + 1} count={types.length}
+                          disabled={!canEdit || savingOrder} onChange={(position) => move(type.id, position)} />
+                      </TableCell>
                       <TableCell>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           <Typography variant="body2" sx={{ fontWeight: 500 }}>{type.name}</Typography>
@@ -145,7 +162,7 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
                     </TableRow>
                   ))
                 ) : (
-                  <TableRow><TableCell colSpan={4} align="center" sx={{ py: 6 }}><Typography color="text.secondary">暂无资产类型数据</Typography></TableCell></TableRow>
+                  <TableRow><TableCell colSpan={5} align="center" sx={{ py: 6 }}><Typography color="text.secondary">暂无资产{label}数据</Typography></TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
@@ -153,9 +170,9 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
         )}
       </Card>
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 600 }}>{editingTypeId ? '编辑资产类型' : '新增资产类型'}</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 600 }}>{editingTypeId ? '编辑' : '新增'}资产{label}</DialogTitle>
         <DialogContent>
-          <TextField fullWidth label="类型名称" value={typeName} onChange={(e) => { setTypeName(e.target.value); setTypeError(''); }} error={!!typeError} helperText={typeError} size="small" sx={{ mt: 1 }} />
+          <TextField fullWidth label={`${label}名称`} value={typeName} onChange={(e) => { setTypeName(e.target.value); setTypeError(''); }} error={!!typeError} helperText={typeError || (isLocation && editingTypeId ? '修改名称会同步更新使用此位置的资产。' : '')} size="small" sx={{ mt: 1 }} />
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
           <Button onClick={() => setDialogOpen(false)} sx={{ textTransform: 'none' }}>取消</Button>
@@ -169,4 +186,6 @@ const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => {
   );
 };
 
+const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => <AssetCatalogManager kind="type" />;
+export const AssetLocationManager: React.FC<AssetTypeManagerProps> = () => <AssetCatalogManager kind="location" />;
 export default AssetTypeManager;

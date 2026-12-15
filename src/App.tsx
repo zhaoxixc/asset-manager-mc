@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { ThemeProvider, createTheme, CssBaseline, Snackbar, Alert } from '@mui/material';
 import Layout from './components/Layout';
 import Login from './components/Login';
+import AssetScanPage from './components/AssetScanPage';
 import useAuthStore from './store/useAuthStore';
+import useBrandingStore from './store/useBrandingStore';
+import { DEFAULT_FAVICON, DEFAULT_PAGE_TITLE } from './config/app';
 import { getToken, getRefreshToken, setToken, setRefreshToken, clearToken } from './utils/auth';
 import api from './services/api';
 
@@ -55,13 +58,31 @@ const theme = createTheme({
 
 /** 无操作自动登出时间（30分钟） */
 const INACTIVITY_MS = 30 * 60 * 1000;
+const scanRoute = window.location.pathname.match(/^\/scan\/([^/]+)\/?$/);
+const assetRoute = window.location.pathname.match(/^\/asset\/(scan\/)?([^/]+)\/?$/);
 
 /** 应用根组件 */
 const App: React.FC = () => {
-  const [currentPage, setCurrentPage] = useState<string>('dashboard');
+  const [currentPage, setCurrentPage] = useState<string>(assetRoute ? 'assets' : 'dashboard');
+  const [linkedAssetPath, setLinkedAssetPath] = useState(() => {
+    if (!assetRoute) return null;
+    const [, scan, id] = assetRoute;
+    return scan ? `/asset-qr/${id}/system-details` : `/assets/${id}/view`;
+  });
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const logout = useAuthStore((s) => s.logout);
   const [globalError, setGlobalError] = useState<string>('');
+  const companyName = useBrandingStore((s) => s.companyName);
+  const companyLogo = useBrandingStore((s) => s.companyLogo);
+  const loadBranding = useBrandingStore((s) => s.loadBranding);
+
+  useEffect(() => { void loadBranding(); }, [loadBranding]);
+
+  useEffect(() => {
+    document.title = companyName.trim() || DEFAULT_PAGE_TITLE;
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (icon) icon.href = companyLogo || DEFAULT_FAVICON;
+  }, [companyName, companyLogo]);
 
   // 页面刷新时：如果有token，尝试静默刷新以延长会话
   // 只在已认证状态下尝试，避免未登录时不必要的请求
@@ -69,6 +90,8 @@ const App: React.FC = () => {
     const token = getToken();
     const refreshToken = getRefreshToken();
     if (token && refreshToken) {
+      // 扫码首页可匿名访问，受保护操作需要时再通过 API 拦截器续期。
+      if (scanRoute || assetRoute) return;
       api.post('/auth/refresh', { refreshToken })
         .then((res) => {
           const { token: newToken, refreshToken: newRefreshToken } = res.data.data;
@@ -121,30 +144,17 @@ const App: React.FC = () => {
     };
   }, []);
 
-  // 未登录显示登录页
-  if (!isAuthenticated) {
-    return (
-      <ThemeProvider theme={theme}>
-        <CssBaseline />
-        <Login />
-        <Snackbar
-          open={!!globalError}
-          autoHideDuration={4000}
-          onClose={() => setGlobalError('')}
-          anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
-        >
-          <Alert severity="error" onClose={() => setGlobalError('')}>
-            {globalError}
-          </Alert>
-        </Snackbar>
-      </ThemeProvider>
-    );
-  }
-
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Layout currentPage={currentPage} onPageChange={setCurrentPage} />
+      {scanRoute ? <AssetScanPage token={scanRoute[1]} /> :
+        isAuthenticated ? <Layout currentPage={currentPage} linkedAssetPath={linkedAssetPath} onPageChange={(page) => {
+          if (linkedAssetPath) {
+            setLinkedAssetPath(null);
+            window.history.replaceState(null, '', '/');
+          }
+          setCurrentPage(page);
+        }} /> : <Login purpose={linkedAssetPath ? '登录后查看对应资产' : undefined} />}
       <Snackbar
         open={!!globalError}
         autoHideDuration={4000}

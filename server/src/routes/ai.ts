@@ -3,6 +3,8 @@ import { v4 as uuidv4 } from 'uuid';
 import dayjs from 'dayjs';
 import { Database } from '../database/index.js';
 import { AiService, AiModelConfig } from '../services/ai.service.js';
+import { AuditLogService } from '../services/audit-log.service.js';
+import { auditRequest } from '../utils/audit-request.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { roleMiddleware } from '../middleware/role.js';
 import { success, error } from '../utils/response.js';
@@ -10,6 +12,7 @@ import { success, error } from '../utils/response.js';
 export function createAiRouter(db: Database): Router {
   const router = Router();
   const aiService = new AiService(db);
+  const audit = new AuditLogService(db);
 
   router.use(authMiddleware);
 
@@ -55,7 +58,7 @@ export function createAiRouter(db: Database): Router {
       'INSERT INTO ai_models (id, name, base_url, api_key, model, api_format, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [id, name.trim(), baseUrl.trim(), apiKey.trim(), model.trim(), fmt, enabled === false ? 0 : 1, now, now]
     );
-    db.scheduleSave();
+    auditRequest(audit, req, '新增 AI 模型配置', 'ai', `${name.trim()}（${model.trim()}，${fmt}，${enabled === false ? '禁用' : '启用'}）`);
     res.status(201).json(success({ id }, '新增成功'));
   });
 
@@ -77,19 +80,20 @@ export function createAiRouter(db: Database): Router {
       'UPDATE ai_models SET name = ?, base_url = ?, api_key = ?, model = ?, api_format = ?, enabled = ?, updated_at = ? WHERE id = ?',
       [name.trim(), baseUrl.trim(), newKey, model.trim(), fmt, enabled === false ? 0 : 1, dayjs().format('YYYY-MM-DD HH:mm:ss'), req.params.id]
     );
-    db.scheduleSave();
+    auditRequest(audit, req, '编辑 AI 模型配置', 'ai',
+      `${existing.name} → ${name.trim()}（${model.trim()}，${fmt}，${enabled === false ? '禁用' : '启用'}）${newKey !== existing.api_key ? '；已更新密钥' : ''}`);
     res.json(success(null, '更新成功'));
   });
 
   /** DELETE /api/ai/models/:id - 删除模型配置 */
   router.delete('/models/:id', (req: Request, res: Response) => {
-    const existing = db.get('SELECT id FROM ai_models WHERE id = ?', [req.params.id]);
+    const existing = db.get('SELECT name, model FROM ai_models WHERE id = ?', [req.params.id]);
     if (!existing) {
       res.status(404).json(error(40400, '模型配置不存在'));
       return;
     }
     db.run('DELETE FROM ai_models WHERE id = ?', [req.params.id]);
-    db.scheduleSave();
+    auditRequest(audit, req, '删除 AI 模型配置', 'ai', `${existing.name}（${existing.model}）`);
     res.json(success(null, '删除成功'));
   });
 
@@ -109,6 +113,7 @@ export function createAiRouter(db: Database): Router {
       return;
     }
     const result = await aiService.test(cfg);
+    auditRequest(audit, req, '测试 AI 模型连接', 'ai', `${cfgRow.name}：${result.ok ? '成功' : '失败'}`);
     res.json(success(result, result.ok ? `连接成功（${result.latencyMs}ms）` : undefined));
   });
 
@@ -138,7 +143,7 @@ export function createAiRouter(db: Database): Router {
         'INSERT INTO ai_chat_logs (id, user_id, username, question, answer, model, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [uuidv4(), userId, username, message, answer.slice(0, 4000), modelName, status, errMsg.slice(0, 500), dayjs().format('YYYY-MM-DD HH:mm:ss')]
       );
-      db.scheduleSave();
+      auditRequest(audit, req, '使用 AI 助手', 'ai', `${modelName}：${status === 'sent' ? '成功' : '失败'}`);
     };
 
     try {

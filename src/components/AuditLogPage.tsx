@@ -18,6 +18,10 @@ import {
   IconButton,
   InputAdornment,
   Button,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
 import { Search as SearchIcon, Refresh as RefreshIcon, RestartAlt as ResetIcon } from '@mui/icons-material';
 import api from '../services/api';
@@ -60,9 +64,11 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
   const [actionFilter, setActionFilter] = useState<string>('');
   const [actionOptions, setActionOptions] = useState<string[]>([]);
   const [usernameFilter, setUsernameFilter] = useState<string>('');
+  const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [pageInput, setPageInput] = useState<string>('1');
+  const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
   const totalCount = Math.ceil(total / rowsPerPage);
 
@@ -75,6 +81,7 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
       };
       if (actionFilter) params.action = actionFilter;
       if (usernameFilter) params.username = usernameFilter;
+      if (keywordFilter.trim()) params.keyword = keywordFilter.trim();
       if (startDate) params.startDate = startDate;
       if (endDate) params.endDate = endDate;
 
@@ -86,7 +93,7 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, actionFilter, usernameFilter, startDate, endDate]);
+  }, [page, rowsPerPage, actionFilter, usernameFilter, keywordFilter, startDate, endDate]);
 
   // 加载实际存在的操作类型（动态，按出现次数降序）
   useEffect(() => {
@@ -124,6 +131,7 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
   const handleReset = () => {
     setActionFilter('');
     setUsernameFilter('');
+    setKeywordFilter('');
     setStartDate('');
     setEndDate('');
     setPage(0);
@@ -145,6 +153,13 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
             InputProps={{
               startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: 'text.secondary' }} /></InputAdornment>,
             }}
+          />
+          <TextField
+            size="small"
+            label="资产编号或操作详情"
+            value={keywordFilter}
+            onChange={(e) => { setKeywordFilter(e.target.value); setPage(0); }}
+            sx={{ width: 180 }}
           />
           <TextField
             select
@@ -180,7 +195,7 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
           <IconButton onClick={fetchLogs} title="刷新" size="small">
             <RefreshIcon fontSize="small" />
           </IconButton>
-          {(actionFilter || usernameFilter || startDate || endDate) && (
+          {(actionFilter || usernameFilter || keywordFilter || startDate || endDate) && (
             <Button size="small" startIcon={<ResetIcon />} onClick={handleReset} sx={{ textTransform: 'none' }}>
               重置
             </Button>
@@ -223,8 +238,11 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
                             />
                           </TableCell>
                           <TableCell>{log.resource}</TableCell>
-                          <TableCell sx={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {log.detail}
+                           <TableCell sx={{ maxWidth: 300 }}>
+                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                               <Typography variant="body2" noWrap sx={{ minWidth: 0 }}>{log.detail}</Typography>
+                               <Button size="small" onClick={() => setSelectedLog(log)} sx={{ flexShrink: 0, minWidth: 0 }}>查看</Button>
+                             </Box>
                           </TableCell>
                           <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{log.ip?.replace(/^::ffff:/, '')}</TableCell>
                         </TableRow>
@@ -270,6 +288,17 @@ const AuditLogPage: React.FC<AuditLogPageProps> = () => {
           </>
         )}
       </Card>
+      <Dialog open={!!selectedLog} onClose={() => setSelectedLog(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>审计记录详情</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="subtitle2">{selectedLog?.action}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {selectedLog?.createdAt} · {selectedLog?.username || '未知用户'} · {selectedLog?.ip || '无 IP'}
+          </Typography>
+          <Typography variant="body2" sx={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{selectedLog?.detail}</Typography>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setSelectedLog(null)}>关闭</Button></DialogActions>
+      </Dialog>
     </Box>
   );
 };

@@ -8,6 +8,7 @@ import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/ico
 import useDeptStore from '../store/useDeptStore';
 import useAuthStore from '../store/useAuthStore';
 import { Department } from '../types';
+import CatalogPositionInput, { useCatalogOrder } from './CatalogPositionInput';
 
 interface DeptManagerProps {
   globalSearch: string;
@@ -31,6 +32,9 @@ const DeptManager: React.FC<DeptManagerProps> = () => {
   const [deptName, setDeptName] = useState<string>('');
   const [deptError, setDeptError] = useState<string>('');
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({ open: false, message: '', severity: 'success' });
+  const { savingOrder, move } = useCatalogOrder<Department>('/departments',
+    (items) => useDeptStore.setState({ departments: items }),
+    (message) => setSnackbar({ open: true, message, severity: 'error' }));
 
   useEffect(() => {
     fetchDepartments();
@@ -86,7 +90,10 @@ const DeptManager: React.FC<DeptManagerProps> = () => {
     <Box>
       <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5, '&:last-child': { pb: 1.5 } }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>部门列表（共 {departments.length} 个部门）</Typography>
+          <Box>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>部门列表（共 {departments.length} 个部门）</Typography>
+            <Typography variant="caption" color="text.secondary">修改序号后按回车或移出输入框，即可调整顺序。</Typography>
+          </Box>
           <Tooltip title={!canCreate ? '您没有操作权限' : ''}>
             <span><Button variant="contained" size="small" startIcon={<AddIcon />} onClick={handleAdd} disabled={!canCreate} sx={{ textTransform: 'none' }}>新增部门</Button></span>
           </Tooltip>
@@ -100,6 +107,7 @@ const DeptManager: React.FC<DeptManagerProps> = () => {
             <Table size="small">
               <TableHead>
                 <TableRow>
+                  <TableCell sx={{ fontWeight: 600, width: 104 }} align="center">序号</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>部门名称</TableCell>
                   <TableCell sx={{ fontWeight: 600 }} align="center">资产数量</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>创建时间</TableCell>
@@ -108,8 +116,12 @@ const DeptManager: React.FC<DeptManagerProps> = () => {
               </TableHead>
               <TableBody>
                 {departments.length > 0 ? (
-                  departments.map((dept) => (
+                  departments.map((dept, index) => (
                     <TableRow key={dept.id} hover>
+                      <TableCell align="center">
+                        <CatalogPositionInput name={dept.name} position={index + 1} count={departments.length}
+                          disabled={!canEdit || savingOrder} onChange={(position) => move(dept.id, position)} />
+                      </TableCell>
                       <TableCell>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           <Typography variant="body2" sx={{ fontWeight: 500 }}>{dept.name}</Typography>
@@ -127,7 +139,7 @@ const DeptManager: React.FC<DeptManagerProps> = () => {
                     </TableRow>
                   ))
                 ) : (
-                  <TableRow><TableCell colSpan={4} align="center" sx={{ py: 6 }}><Typography color="text.secondary">暂无部门数据</Typography></TableCell></TableRow>
+                  <TableRow><TableCell colSpan={5} align="center" sx={{ py: 6 }}><Typography color="text.secondary">暂无部门数据</Typography></TableCell></TableRow>
                 )}
               </TableBody>
             </Table>

@@ -14,7 +14,7 @@ export class ChangeLogService {
     const countRow = this.db.get(`SELECT COUNT(*) as count FROM change_logs ${whereClause}`, values);
     const total = (countRow?.count as number) || 0;
     const offset = (params.page - 1) * params.pageSize;
-    const items = this.db.all(`SELECT * FROM change_logs ${whereClause} ORDER BY created_at DESC LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
+    const items = this.db.all(`SELECT * FROM change_logs ${whereClause} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, [...values, params.pageSize, offset]);
     return { items: items.map((item) => toCamelCase(item) as ChangeLogRow), total };
   }
 }

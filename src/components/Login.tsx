@@ -20,10 +20,12 @@ import {
   Inventory2 as AssetIcon,
 } from '@mui/icons-material';
 import useAuthStore from '../store/useAuthStore';
+import useBrandingStore from '../store/useBrandingStore';
+import { DEFAULT_PAGE_TITLE } from '../config/app';
 import api from '../services/api';
 
 /** 登录页面组件 */
-const Login: React.FC = () => {
+const Login: React.FC<{ purpose?: string; onCancel?: () => void }> = ({ purpose, onCancel }) => {
   const login = useAuthStore((s) => s.login);
   const loading = useAuthStore((s) => s.loading);
 
@@ -32,9 +34,9 @@ const Login: React.FC = () => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [ldapEnabled, setLdapEnabled] = useState<boolean>(false);
-  const [companyName, setCompanyName] = useState<string>('');
-  const [companyLogo, setCompanyLogo] = useState<string>('');
-  const [logoError, setLogoError] = useState<boolean>(false);
+  const companyName = useBrandingStore((s) => s.companyName);
+  const companyLogo = useBrandingStore((s) => s.companyLogo);
+  const [failedLogo, setFailedLogo] = useState('');
 
   useEffect(() => {
     api.get('/auth/ldap-status').then((res) => {
@@ -42,11 +44,6 @@ const Login: React.FC = () => {
     }).catch(() => {
       setLdapEnabled(false);
     });
-    api.get('/system-info').then((res) => {
-      const data = res.data.data || {};
-      setCompanyName(data.company_name || '');
-      setCompanyLogo(data.company_logo || '');
-    }).catch(() => {});
   }, []);
 
   /** 处理登录 */
@@ -72,6 +69,7 @@ const Login: React.FC = () => {
     <Box
       sx={{
         minHeight: '100vh',
+        '@supports (height: 100dvh)': { minHeight: '100dvh' },
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -87,14 +85,14 @@ const Login: React.FC = () => {
           boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
         }}
       >
-        <CardContent sx={{ p: 4 }}>
+        <CardContent sx={{ p: { xs: 2.5, sm: 4 } }}>
           <Box sx={{ textAlign: 'center', mb: 4 }}>
-            {companyLogo && !logoError ? (
+            {companyLogo && companyLogo !== failedLogo ? (
               <Box
                 component="img"
                 src={companyLogo}
                 alt="Logo"
-                onError={() => setLogoError(true)}
+                onError={() => setFailedLogo(companyLogo)}
                 sx={{ width: 64, height: 64, objectFit: 'contain', mx: 'auto', mb: 2, borderRadius: 1 }}
               />
             ) : (
@@ -112,10 +110,10 @@ const Login: React.FC = () => {
               </Avatar>
             )}
             <Typography variant="h5" sx={{ fontWeight: 700, color: 'primary.main', mb: 0.5 }}>
-              {companyName || '企业设备资产管理系统'}
+              {companyName || DEFAULT_PAGE_TITLE}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              {companyName ? 'Enterprise Asset Management System' : 'Enterprise Asset Management System'}
+              {purpose || 'Enterprise Asset Management System'}
             </Typography>
           </Box>
 
@@ -128,6 +126,7 @@ const Login: React.FC = () => {
           <TextField
             fullWidth
             label="用户名"
+            autoComplete="username"
             value={username}
             onChange={(e) => {
               setUsername(e.target.value);
@@ -149,6 +148,7 @@ const Login: React.FC = () => {
           <TextField
             fullWidth
             label="密码"
+            autoComplete="current-password"
             type={showPassword ? 'text' : 'password'}
             value={password}
             onChange={(e) => {
@@ -190,6 +190,7 @@ const Login: React.FC = () => {
           >
             {loading ? <CircularProgress size={24} color="inherit" /> : '登 录'}
           </Button>
+          {onCancel && <Button fullWidth disabled={loading} onClick={onCancel} sx={{ mt: 1 }}>返回资产扫码页</Button>}
 
           {ldapEnabled && (
             <>

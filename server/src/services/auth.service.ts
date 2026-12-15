@@ -30,8 +30,8 @@ export class AuthService {
       }
     }
 
-    // Find user
-    const user = this.db.get('SELECT * FROM users WHERE username = ? AND status = ?', [params.username, 'active']) as Record<string, unknown> | undefined;
+    // 本地密码认证仅适用于启用的本地账号
+    const user = this.db.get("SELECT * FROM users WHERE username = ? AND status = 'active' AND auth_source = 'local'", [params.username]) as Record<string, unknown> | undefined;
     if (!user) {
       this.incrementFailCount(params.username);
       if (this.getFailCount(params.username) >= MAX_FAIL_COUNT) return { success: false, message: `连续失败${MAX_FAIL_COUNT}次，账户已锁定5分钟` };

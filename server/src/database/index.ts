@@ -46,7 +46,7 @@ export class Database {
     return Database.instance;
   }
 
-  async initialize(): Promise<void> {
+  async initialize(beforeSave?: () => void): Promise<void> {
     const dir = dirname(this.dbPath);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 
@@ -62,6 +62,7 @@ export class Database {
     const schema = readFileSync(join(__dirname, 'schema.sql'), 'utf-8');
     this.db.run(schema);
     this.runMigrations();
+    beforeSave?.();
     this.saveToFile();
     setupGracefulShutdown();
     console.log('[Database] Initialized successfully at:', this.dbPath);
@@ -101,29 +102,25 @@ export class Database {
    * 从Buffer重新初始化数据库（用于备份恢复）
    * 先将buffer写入dbPath文件，再重新从文件加载
    */
-  async reinitializeFromBuffer(buffer: Buffer): Promise<void> {
+  async reinitializeFromBuffer(buffer: Buffer, beforeSave?: () => void): Promise<void> {
     if (this.db) this.db.close();
     this.db = null;
     const backupPath = this.dbPath + '.bak';
+    let backedUp = false;
     try {
       if (existsSync(this.dbPath)) {
         const existing = readFileSync(this.dbPath);
         writeFileSync(backupPath, existing);
+        backedUp = true;
       }
       writeFileSync(this.dbPath, buffer);
-    } catch {
-      if (existsSync(backupPath)) {
+      await this.initialize(beforeSave);
+    } catch (err) {
+      if (backedUp) {
         writeFileSync(this.dbPath, readFileSync(backupPath));
       }
-      throw new Error('Failed to write backup, original file restored');
-    }
-    try {
-      await this.initialize();
-    } catch {
-      if (existsSync(backupPath)) {
-        writeFileSync(this.dbPath, readFileSync(backupPath));
-      }
-      throw new Error('Failed to initialize from backup buffer');
+      await this.reinitialize();
+      throw err;
     }
   }
 
@@ -144,9 +141,24 @@ export class Database {
     const migrations = [
       { table: 'users', column: 'email', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'users', column: 'auth_source', definition: "TEXT NOT NULL DEFAULT 'local'" },
+      { table: 'users', column: 'ldap_out_of_scope', definition: 'INTEGER NOT NULL DEFAULT 0' },
       { table: 'users', column: 'cn_name', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'assets', column: 'owner_username', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'asset_statuses', column: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+      { table: 'asset_types', column: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+      { table: 'asset_locations', column: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+      { table: 'departments', column: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+      { table: 'change_logs', column: 'operator_username', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_tasks', column: 'asset_type', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_tasks', column: 'location', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_tasks', column: 'scope_filters', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'asset_transfers', column: 'requester_username', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'asset_transfers', column: 'requester_name', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'asset_transfers', column: 'asset_type', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'asset_transfers', column: 'site_origin', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_records', column: 'asset_type', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_records', column: 'location', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_records', column: 'asset_user', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'ai_models', column: 'api_format', definition: "TEXT NOT NULL DEFAULT 'openai'" },
       { table: 'code_prefixes', column: 'suffix', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'code_prefixes', column: 'number_width', definition: 'INTEGER NOT NULL DEFAULT 4' },
@@ -216,6 +228,16 @@ export class Database {
       } catch {
         // system_info table might not exist yet, schema.sql will handle it
       }
+    }
+    // 升级时将已有位置纳入预设；后续重启不恢复管理员已删除的预设。
+    if (!this.get("SELECT 1 FROM system_info WHERE key = 'asset_locations_initialized'")) {
+      this.transaction(() => {
+        this.run(`INSERT OR IGNORE INTO asset_locations (id, name)
+          SELECT lower(hex(randomblob(16))), name FROM (
+            SELECT DISTINCT TRIM(location) AS name FROM assets WHERE TRIM(location) <> ''
+          )`);
+        this.run("INSERT INTO system_info (key, value) VALUES ('asset_locations_initialized', 'true')");
+      });
     }
   }
 

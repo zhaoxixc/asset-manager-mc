@@ -16,9 +16,12 @@ import {
   IconButton,
   Chip,
   Autocomplete,
+  Alert,
+  createFilterOptions,
 } from '@mui/material';
 import { Add as AddIcon, Close as CloseIcon } from '@mui/icons-material';
 import useAssetStore from '../store/useAssetStore';
+import useAuthStore from '../store/useAuthStore';
 import { Asset, AssetFormData, AssetTypeItem, AssetStatusItem, CodePrefixItem } from '../types';
 import api from '../services/api';
 import dayjs from 'dayjs';
@@ -28,6 +31,12 @@ interface AssetFormProps {
   editingAsset: Asset | null;
   onClose: () => void;
 }
+
+type UserOption = { username: string; displayName: string; cnName?: string; realName?: string };
+
+const filterUsers = createFilterOptions<UserOption>({
+  stringify: ({ displayName, username, cnName, realName }) => [displayName, username, cnName, realName].join(' '),
+});
 
 const MultiValueField: React.FC<{
   label: string;
@@ -96,9 +105,10 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
 
   const [assetTypes, setAssetTypes] = useState<AssetTypeItem[]>([]);
   const [assetStatuses, setAssetStatuses] = useState<AssetStatusItem[]>([]);
+  const [assetLocations, setAssetLocations] = useState<string[]>([]);
   const [codePrefixes, setCodePrefixes] = useState<CodePrefixItem[]>([]);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
-  const [userOptions, setUserOptions] = useState<{ username: string; displayName: string }[]>([]);
+  const [userOptions, setUserOptions] = useState<UserOption[]>([]);
 
   const [autoGenerateCode, setAutoGenerateCode] = useState<boolean>(!editingAsset);
   const [formData, setFormData] = useState<AssetFormData>({
@@ -120,11 +130,34 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
 
   const [errors, setErrors] = useState<Partial<Record<keyof AssetFormData, string>>>({});
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [submitError, setSubmitError] = useState('');
+  const [ownerEdited, setOwnerEdited] = useState(false);
+  const [nameOnly, setNameOnly] = useState(false);
+  const superAdmin = useAuthStore((state) => state.currentUser?.role === 'super_admin');
+  // 列表中的 ownerUsername 可能来自按姓名推断的关联；编辑时只采用实际绑定的账号。
+  const savedOwner = editingAsset?.linkedOwnerUsername ?? editingAsset?.ownerUsername ?? '';
+  const codeLocked = !!editingAsset && !superAdmin;
+  const ownershipLocked = !superAdmin && !!editingAsset && !!(editingAsset.user || savedOwner);
+  const typedName = formData.user.trim();
+  const typedOwner = !ownershipLocked && ownerEdited && !formData.ownerUsername && !!typedName;
+  const matchOwnerByName = typedOwner && !nameOnly;
+  const matches = matchOwnerByName ? userOptions.filter(({ username, cnName, realName }) =>
+    typedName === username || typedName === cnName?.trim() || typedName === realName?.trim(),
+  ) : [];
+  const matchedOwner = matches.length === 1 ? matches[0].username : '';
+  const ownerHelp = ownershipLocked ? '更换使用人请通过资产列表的「转交」办理' :
+    typedOwner && nameOnly ? '本次只登记姓名，不绑定登录账号' :
+    matchedOwner ? `保存时将匹配登录账号：${matchedOwner}` :
+    matches.length > 1 ? '找到多个匹配账号，请从下拉列表选择；直接保存只登记姓名' :
+    '可选择账号，也可手输姓名；唯一匹配时自动关联';
 
   useEffect(() => {
     if (open) {
       api.get('/asset-types').then((res) => { setAssetTypes(res.data.data || []); }).catch(() => { setAssetTypes([]); });
       api.get('/asset-statuses').then((res) => { setAssetStatuses(res.data.data || []); }).catch(() => { setAssetStatuses([]); });
+      api.get('/asset-locations').then((res) => {
+        setAssetLocations((res.data.data as { name: string }[]).map(({ name }) => name));
+      }).catch(() => { setAssetLocations([]); });
       api.get('/code-prefixes').then((res) => { setCodePrefixes(res.data.data || []); }).catch(() => { setCodePrefixes([]); });
       api.get('/users/options').then((res) => { setUserOptions(res.data.data || []); }).catch(() => { setUserOptions([]); });
       // 部门实时拉取，确保其他会话新增的部门立即可选
@@ -141,7 +174,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         model: editingAsset.model,
         department: editingAsset.department,
         user: editingAsset.user,
-        ownerUsername: editingAsset.ownerUsername || '',
+        ownerUsername: savedOwner,
         purchaseDate: editingAsset.purchaseDate,
         status: editingAsset.status,
         location: editingAsset.location,
@@ -171,7 +204,10 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
       setAutoGenerateCode(true);
     }
     setErrors({});
-  }, [editingAsset, open]);
+    setSubmitError('');
+    setOwnerEdited(false);
+    setNameOnly(false);
+  }, [editingAsset, open, savedOwner]);
 
   // 当assetStatuses异步加载完成后，更新新建表单的默认状态
   useEffect(() => {
@@ -205,7 +241,8 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
   };
 
   const handleSubmit = async () => {
-    if (!validate()) return;
+    if (submitting || !validate()) return;
+    setSubmitError('');
     setSubmitting(true);
     const submitData = { ...formData };
     // 自动生成模式下，清空assetCode让后端生成
@@ -213,16 +250,28 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
       submitData.assetCode = '';
     }
     try {
+      const { assetCode, user, ownerUsername, ...metadata } = submitData;
       const success = editingAsset
-        ? await updateAsset(editingAsset.id, submitData)
-        : await addAsset(submitData);
+        ? await updateAsset(editingAsset.id, {
+          ...metadata,
+          ...(!codeLocked && assetCode !== editingAsset.assetCode ? { assetCode } : {}),
+          ...(!ownershipLocked && (user !== editingAsset.user || ownerUsername !== savedOwner || matchOwnerByName)
+            ? { user, ownerUsername, matchOwnerByName } : {}),
+        })
+        : await addAsset({ ...submitData, matchOwnerByName });
       if (success) onClose();
-    } catch {
-      // 组件层已通过全局错误拦截器显示错误，不关闭对话框
+    } catch (err) {
+      const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setSubmitError(message || '保存失败，请重试');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const savedLocation = editingAsset?.location;
+  const locationOptions = savedLocation && !assetLocations.includes(savedLocation)
+    ? [savedLocation, ...assetLocations]
+    : assetLocations;
 
   return (
     <Dialog open={open} onClose={submitting ? undefined : onClose} maxWidth="md" fullWidth>
@@ -230,6 +279,10 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         {editingAsset ? '编辑资产' : '新增资产'}
       </DialogTitle>
       <DialogContent dividers>
+        {submitError && <Alert severity="error" sx={{ mb: 1 }}>{submitError}</Alert>}
+        {superAdmin && !!editingAsset?.transferPending && (formData.ownerUsername || matchedOwner) !== savedOwner && (
+          <Alert severity="warning" sx={{ mb: 1 }}>修改归属账号后，这台资产现有的待审批转交申请将失效。</Alert>
+        )}
         <Grid container spacing={2.5} sx={{ mt: 0 }}>
           {!editingAsset && (
             <Grid item xs={12}>
@@ -259,15 +312,15 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
             <Grid item xs={12} sm={6}>
               <TextField
                 fullWidth
-                label={editingAsset ? '资产编号（不可修改）' : '资产编号'}
-                required={!editingAsset}
+                 label={codeLocked ? '资产编号（不可修改）' : '资产编号'}
+                 required={!codeLocked}
                 value={formData.assetCode}
                 onChange={(e) => handleChange('assetCode', e.target.value)}
                 error={!!errors.assetCode}
                 helperText={errors.assetCode}
                 size="small"
                 placeholder={editingAsset ? '' : '请输入资产编号'}
-                disabled={!!editingAsset}
+                 disabled={codeLocked}
               />
             </Grid>
           ) : null}
@@ -325,25 +378,31 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
             </TextField>
           </Grid>
           <Grid item xs={12} sm={6}>
-            <Autocomplete
-              freeSolo
-              options={userOptions}
-              getOptionLabel={(option) => (typeof option === 'string' ? option : option.displayName)}
+             <Autocomplete
+               freeSolo
+                 disabled={ownershipLocked}
+                 options={userOptions}
+                 filterOptions={filterUsers}
+               getOptionLabel={(option) => (typeof option === 'string' ? option : option.displayName)}
+               isOptionEqualToValue={(option, value) => option.username === value.username}
               value={formData.ownerUsername
                 ? (userOptions.find((o) => o.username === formData.ownerUsername) || { username: formData.ownerUsername, displayName: formData.user })
                 : (formData.user || null)}
               inputValue={formData.user}
               onChange={(_e, newValue) => {
                 if (newValue && typeof newValue !== 'string') {
-                  // 从下拉选中用户：使用人存中文名，同时记录登录名用于精确关联
+                  setOwnerEdited(false);
                   setFormData((prev) => ({ ...prev, user: newValue.displayName, ownerUsername: newValue.username }));
                 } else {
-                  // 自由输入（无账号人员）：仅记录使用人名
+                  setOwnerEdited(true);
                   setFormData((prev) => ({ ...prev, user: newValue || '', ownerUsername: '' }));
                 }
               }}
-              onInputChange={(_e, newInput) => {
-                setFormData((prev) => (prev.user === newInput ? prev : { ...prev, user: newInput, ownerUsername: '' }));
+                onInputChange={(_e, newInput, reason) => {
+                  if (reason === 'input') {
+                    setOwnerEdited(true);
+                    setFormData((prev) => ({ ...prev, user: newInput, ownerUsername: '' }));
+                  }
               }}
               renderOption={(props, option) => (
                 <Box component="li" {...props} key={option.username}>
@@ -353,16 +412,16 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
                   </Box>
                 </Box>
               )}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  fullWidth
-                  label="使用人"
-                  helperText="输入中文姓名搜索，选中后自动关联登录用户；也可直接输入"
-                  size="small"
-                />
-              )}
-            />
+               renderInput={(params) => (
+                 <TextField
+                   {...params}
+                   fullWidth
+                   label="使用人"
+                   helperText={ownerHelp}
+                   size="small"
+                 />
+               )}
+             />
           </Grid>
           <Grid item xs={12} sm={6}>
             <TextField
@@ -390,12 +449,13 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
             </TextField>
           </Grid>
           <Grid item xs={12} sm={6}>
-            <TextField
-              fullWidth
-              label="存放位置"
-              value={formData.location}
-              onChange={(e) => handleChange('location', e.target.value)}
+            <Autocomplete
               size="small"
+              options={locationOptions}
+              value={formData.location || null}
+              onChange={(_, location) => handleChange('location', location ?? '')}
+              noOptionsText={locationOptions.length ? '没有匹配的位置' : '请先在「资产位置」中添加预设'}
+              renderInput={(params) => <TextField {...params} label="存放位置" />}
             />
           </Grid>
           <Grid item xs={12}>
@@ -434,20 +494,14 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
             />
           </Grid>
         </Grid>
-        {editingAsset && (
-          <Box sx={{ mt: 2, p: 1.5, bgcolor: '#f5f7fa', borderRadius: 1 }}>
-            <TextField
-              fullWidth
-              label="资产编号"
-              value={editingAsset.assetCode}
-              size="small"
-              InputProps={{ readOnly: true }}
-              sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'white' } }}
-            />
-          </Box>
-        )}
       </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2 }}>
+      <DialogActions sx={{ px: 3, py: 2, flexWrap: 'wrap' }}>
+        {typedOwner && (
+          <FormControlLabel sx={{ mr: 'auto', ml: 0 }}
+            control={<Checkbox size="small" checked={nameOnly} onChange={(event) => setNameOnly(event.target.checked)} />}
+            label={<Typography variant="caption">仅登记姓名，不绑定账号</Typography>}
+          />
+        )}
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>取消</Button>
         <Button variant="contained" onClick={handleSubmit} sx={{ textTransform: 'none' }} disabled={submitting}>
           {submitting ? <CircularProgress size={20} /> : null}
