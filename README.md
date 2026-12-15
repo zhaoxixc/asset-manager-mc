@@ -1,150 +1,131 @@
-# 企业设备资产管理系统 (Enterprise Asset Manager)
+# 企业设备资产管理系统
 
-> 版本：**v6.06** ｜ 镜像：`registry.cn-hangzhou.aliyuncs.com/wuxidocker/asset-manager:6.06_ai` ｜ 企业内部设备全生命周期管理平台
+> 当前部署版本：**v6.09** · 本地容器镜像：`asset-manager:6.09_ai`
 
-基于 React + Express + SQLite 的全栈资产管理系统，支持设备的录入、领用、归还、盘点、报废等全流程管理，提供可视化仪表盘、使用人设备数量排行、AI 智能助手（对话查询资产）、邮件提醒、LDAP 域账号集成、审计追踪与自动清理。
+基于 React、Express 和 SQLite 的企业设备管理系统，支持资产登记、使用人关联、二维码、转交审批、盘点、邮件通知和 LDAP 域账号登录。
 
----
+## 功能
 
-## 功能特性
+| 模块 | 支持的操作 |
+| --- | --- |
+| 资产列表 | 搜索、筛选、表头排序、自定义列、Excel／CSV 导入导出；点击资产编号打开详情。普通用户不能查看资产备注。 |
+| 编号与使用人 | 按部门自动生成编号；超级管理员可直接更正已录入的资产编号和使用人。选择登录账号可明确绑定；手输姓名时，只有唯一匹配到已启用账号才自动绑定，也可选「仅登记姓名，不绑定账号」。 |
+| 二维码 | 单张下载 PNG 或打印；批量 A4 纵向打印可选每行 3 张或 4 张，长编号自动换行。扫码页适配手机。 |
+| 资产转交 | 普通用户申请转交自己已绑定的资产，由超级管理员审批；超级管理员也可直接转交。审批与记录可按资产编号、申请人、原使用人或接收人搜索。 |
+| 通知与邮件 | 转交完成后，原使用人和新使用人都收到站内通知，系统也向双方已配置的邮箱发送邮件。通知可单条查看并标记已读。邮件列出转交时间、资产、使用人及直达资产的链接。 |
+| 盘点任务 | 按部门、资产类型和位置多选创建任务。同一栏命中任一项，不同栏同时满足。任务清单支持打印以及导出 Word／PDF，可逐列选择填值、留空或省略。 |
+| 长期盘点清单 | 自动包含当前全部在册资产，随新增和删除更新。支持按资产编号、资产名称、使用人搜索及按盘点状态筛选。每台资产保留最新一次扫码盘点结果和时间。 |
+| 统计看板 | 资产状态、类型和部门统计，近期变动，使用人设备数量排行，以及账号关联和邮件提醒。 |
+| 用户管理 | 中文姓名、用户名、真实姓名和邮箱搜索，点击表头排序，预览并关联未绑定的资产，支持角色管理、密码重置和 LDAP 同步。 |
+| 系统管理 | 部门、资产类型、位置、状态及编号前缀设置，SMTP、审计日志、数据库备份与恢复。管理员可用 AI 助手查询资产。 |
 
-- **AI 智能助手** — 自然语言对话查询资产（仅管理员及以上）：支持 DeepSeek、智谱 GLM、Kimi Code、本地 Ollama 等模型，兼容 OpenAI / Anthropic 双协议，AI 通过工具调用查询真实数据
-- **仪表盘** — 资产状态统计卡片（可点击跳转）、部门/类型分布图表、使用人设备数量排行（分页/搜索/一键关联/发送邮件提醒）、近期变动
-- **资产管理** — 增删改查、批量删除、Excel/CSV 全字段导入导出（含 MAC/主机名，导入自动关联使用人）、按部门自动生成资产编号
-- **使用人关联体系** — 资产“使用人”与登录账号双向关联（表单下拉精确绑定 + 中文姓名自动匹配），支撑邮件提醒
-- **部门管理** — 增删改查，删除时资产可转移至其他部门
-- **资产类型/状态** — 自定义类型与状态（状态支持颜色标识）
-- **盘点管理** — 创建盘点任务，逐条核查资产
-- **用户管理** — 增删改查、重置密码、角色控制（super_admin / admin / user）、LDAP 同步（支持多搜索基址）
-- **审计日志** — 全操作留痕、动态类型筛选、按保留天数自动清理（30~3650 天）
-- **邮件提醒** — SMTP 配置 + 测试邮件，向设备过多的使用人发送提醒（含设备清单）
-- **LDAP 认证** — 对接企业域控（OpenLDAP / AD），LDAP 权威模式，用户自动注册与信息同步
-- **备份恢复** — 一键导出/恢复完整数据库
+### 手机扫码
 
-详细使用与运维说明见 **[docs/系统使用与运维手册.md](docs/系统使用与运维手册.md)**（含排错手册与 FAQ）。
+- **查看使用人／查看资产详情**：持有有效二维码即可免登录查看。扫码详情不显示登录账号或管理员备注。
+- **资产转交**：登录后打开对应资产的转交表单；系统校验当前账号权限。
+- **盘点**：超级管理员登录后可标记「盘点完成」或「盘点异常」，结果写入长期盘点清单。
+- **登录系统查看**：登录后直接打开对应资产，无需重新扫描或搜索。转交邮件中的「系统查看」链接也支持直达。
 
----
+二维码和邮件链接所用的站点地址可通过 `ASSET_QR_BASE_URL` 固定。请使用收件人和手机实际能访问的地址，包含协议及必要的端口。旧标签如果只包含资产编号文本，需要重新打印才能跳转到扫码页。
 
-## 技术栈
+## 本地开发
 
-| 层级 | 技术 |
-|------|------|
-| 前端框架 | React 18 + TypeScript + Vite 5 |
-| UI 组件 | Material UI 5 + Tailwind CSS 3 |
-| 状态管理 | Zustand 4 |
-| 图表 | Recharts 2 |
-| 后端框架 | Express 4 + TypeScript（tsx 运行） |
-| 数据库 | SQLite（sql.js WASM，无需原生模块） |
-| 认证 | JWT + bcryptjs + LDAP (ldapjs) |
-| 邮件 | nodemailer |
-| AI 集成 | OpenAI 兼容接口 + Anthropic 协议（原生 fetch，无 SDK 依赖） |
-| 容器化 | Docker 多阶段构建（Nginx + Node） |
-
----
-
-## 快速开始
-
-### 开发环境（需要 Node.js 18+）
+需要 Node.js 18+ 和 npm。在对应版本的源码根目录执行：
 
 ```bash
-# 1. 启动后端（终端 1）
+# 终端 1：后端，默认 http://localhost:3001
 cd server
-npm install
-cp .env.example .env    # 修改 JWT_SECRET（生产环境必须改）
-npm run dev             # 监听 http://localhost:3001
-
-# 2. 启动前端（终端 2）
-cd ..
-npm install
-npm run dev             # 监听 http://localhost:5173，自动代理 /api 到 3001
+npm ci
+cp -n .env.example .env
+# 编辑 .env，设置 JWT_SECRET，并按需配置 LDAP
+npm run dev
 ```
 
-### Docker 部署（推荐）
+```bash
+# 终端 2：在源码根目录启动前端
+npm ci
+npm run dev
+```
 
-**方式一：直接拉取阿里云镜像（推荐，无需本地构建）**
+前端默认访问 `http://localhost:3000`，Vite 将 `/api` 代理到后端 `3001`。
+
+## 容器部署
+
+### 准备镜像
+
+在对应版本源码目录构建：
 
 ```bash
-docker pull registry.cn-hangzhou.aliyuncs.com/wuxidocker/asset-manager:6.06_ai
+docker build -t asset-manager:6.09_ai .
+```
 
-# 启动（JWT_SECRET 等全部配置在 server/.env 中）
-docker run -d \
-  --name asset-manager-v6.06 \
+离线交付可导出压缩包及 SHA-256 校验文件：
+
+```bash
+set -o pipefail
+image_file=asset-manager_6.09_ai_linux-amd64.tar.gz
+docker save asset-manager:6.09_ai | gzip -c > "$image_file"
+sha256sum "$image_file" > "$image_file.sha256"
+```
+
+将两个文件传到目标服务器后，在同一目录校验和导入。文件名中的 `linux-amd64` 适用于 x86-64 构建；部署前请确认镜像与目标服务器架构一致。
+
+```bash
+image_file=asset-manager_6.09_ai_linux-amd64.tar.gz
+sha256sum -c "$image_file.sha256"
+docker load -i "$image_file"
+# 如果生产环境使用 Podman，改用：podman load -i "$image_file"
+```
+
+### 启动服务
+
+升级已有实例时，沿用原来的环境文件和数据目录。先停止旧容器并备份数据目录，再启动新版，避免两个实例同时占用端口或写入同一个数据库。新安装可参考 `server/.env.example` 准备环境文件。
+
+```bash
+engine=docker # 使用 Podman 时改为 podman
+"$engine" run -d \
+  --name asset-manager-v6.09_ai \
+  --pull=never \
   --network host \
-  -v /opt/asset-manager/data:/app/server/data \
-  --env-file server/.env \
+  --env-file /opt/asset-manager/.env \
   -e PORT=8092 \
+  -v /opt/asset-manager/data:/app/server/data \
   --restart unless-stopped \
-  registry.cn-hangzhou.aliyuncs.com/wuxidocker/asset-manager:6.06_ai
+  docker.io/library/asset-manager:6.09_ai
 ```
 
-**方式二：本地构建**
+访问 `https://<服务器域名或 IP>:8092`。容器默认启用 HTTPS，首次启动可生成自签证书，证书和数据库都保存在挂载的数据目录。生产环境可沿用现有的受信任 HTTPS 配置。
 
-```bash
-# 构建镜像
-docker build -t asset-manager:6.06 .
+## 配置与运维
 
-# 启动（将上面命令中的镜像名替换为 asset-manager:6.06）
-```
+| 配置项 | 说明 |
+| --- | --- |
+| `JWT_SECRET` | JWT 签名密钥；生产环境使用独立、随机的密钥。 |
+| `DB_PATH` | 数据库路径，默认 `./data/asset-manager.db`。 |
+| `PORT` / `API_PORT` | `PORT` 是 Nginx 对外端口，以上示例为 `8092`；`API_PORT` 默认 `3001`。 |
+| `ASSET_QR_BASE_URL` | 可选，固定二维码和转交邮件链接的站点地址，例如 `https://assets.example.com:8092`。无需追加 `/api` 或 `/scan`。 |
+| `LDAP_ENABLED` / `LDAP_URL` | LDAP 开关及服务器地址。 |
+| `LDAP_BIND_DN` / `LDAP_BIND_PASSWORD` | LDAP 搜索绑定账号及密码。 |
+| `LDAP_SEARCH_BASE` / `LDAP_SEARCH_FILTER` | 多个搜索基址用竖线分隔；用户名过滤器按目录类型配置。 |
+| `LDAP_DEFAULT_ROLE` | LDAP 用户默认角色，默认 `user`。 |
 
-访问 `https://<服务器IP>:8092`（自签 HTTPS 证书）。
+SMTP 在「系统设置 → 邮件通知（SMTP）」中配置并测试。站内通知不依赖 SMTP；邮件投递要求账号存在有效邮箱且 SMTP 可用。调整容器的环境文件后，需要重新创建容器才能读取新值。
 
----
+首次初始化空数据库时会创建 `admin`（超级管理员）、`qianjie`（管理员）和 `qiansy`（普通用户）。初始密码以源码中的种子配置为准；正式使用前请立即修改或禁用不需要的初始化账号。
 
-## 默认账户
+## 技术栈与项目结构
 
-| 用户名 | 初始密码 | 角色 | 权限 |
-|--------|----------|------|------|
-| `admin` | `admin123` | super_admin | 全部功能 |
-| `qianjie` | `123456` | admin | 资产管理 |
-| `qiansy` | `123456` | user | 只读查看 |
+React 18、TypeScript、Vite 5、Material UI 5、Zustand、Recharts；Express、SQLite（sql.js）、JWT、LDAP 和 Nodemailer。容器使用 Nginx 与 Node.js。
 
-> 首次登录后请立即修改默认密码。LDAP 用户首次登录自动注册，默认角色 `user`。
+| 路径 | 说明 |
+| --- | --- |
+| `src/components/` | 资产列表、扫码页、转交、盘点、用户管理等页面。 |
+| `src/utils/` | 盘点打印、Word／PDF 导出等客户端工具。 |
+| `server/src/routes/`、`server/src/services/` | API 路由及业务逻辑。 |
+| `server/src/database/` | SQLite 表定义、迁移和初始化数据。 |
+| `Dockerfile`、`docker/start.sh` | 容器构建与启动入口。 |
+| [`docs/系统使用与运维手册.md`](docs/系统使用与运维手册.md) | 通用使用、运维和排错说明；版本相关的路径与部署示例以本 README 为准。 |
 
----
+## 使用许可
 
-## 项目结构
-
-```
-├── src/                          # 前端源码（页面组件、状态管理、类型）
-│   ├── components/               # 各功能页面（含 AIAssistant、PaginationFooter）
-│   ├── store/                    # Zustand 状态
-│   ├── services/api.ts           # Axios 实例（Token 刷新、错误重试）
-│   └── types/index.ts            # 类型定义
-├── server/                       # 后端源码
-│   ├── src/
-│   │   ├── index.ts              # 入口（加载环境变量）
-│   │   ├── config/               # 环境变量配置
-│   │   ├── database/             # SQLite schema、迁移、种子数据
-│   │   ├── middleware/           # JWT 认证、角色鉴权、限流
-│   │   ├── services/             # 业务逻辑（资产/用户/LDAP/邮件/AI/备份等）
-│   │   └── routes/               # API 路由（含 /ai 对话与模型配置）
-│   ├── data/                     # 数据库文件（容器内挂载到数据卷）
-│   └── .env.example              # 环境变量模板（含 LDAP/SMTP 说明）
-├── docker/start.sh               # 容器入口（Nginx + 后端）
-├── Dockerfile                    # 多阶段构建
-├── start_v6.06_ldap.sh           # 生产启动脚本
-└── docs/系统使用与运维手册.md      # 使用与运维手册（FAQ/排错）
-```
-
----
-
-## 环境变量说明（server/.env）
-
-| 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `JWT_SECRET` | dev-secret-key | **生产环境必须修改**，JWT 签名密钥 |
-| `DB_PATH` | ./data/asset-manager.db | 数据库文件路径 |
-| `LDAP_ENABLED` | false | 是否启用 LDAP 域认证 |
-| `LDAP_URL` | — | LDAP 服务器地址 |
-| `LDAP_BIND_DN` / `LDAP_BIND_PASSWORD` | — | 只读绑定账号（用于搜索用户） |
-| `LDAP_SEARCH_BASE` | — | 搜索基址，多路径用 `\|` 分隔 |
-| `LDAP_SEARCH_FILTER` | (uid={username}) | 登录名过滤器（AD 用 sAMAccountName） |
-| `LDAP_DEFAULT_ROLE` | user | LDAP 用户自动注册的默认角色 |
-
-> SMTP 邮件配置不在此处，直接在系统页面「系统设置 → 邮件通知」中配置。
-
----
-
-## License
-
-Internal Use Only
+仅供内部使用（Internal Use Only）。
