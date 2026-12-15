@@ -79,20 +79,17 @@ docker load -i "$image_file"
 
 ### 启动服务
 
-升级已有实例时，沿用原来的环境文件和数据目录。先停止旧容器并备份数据目录，再启动新版，避免两个实例同时占用端口或写入同一个数据库。新安装可参考 `server/.env.example` 准备环境文件。
+升级已有实例时，沿用原来的环境文件和数据目录。先停止旧容器并备份数据目录，再启动新版，避免两个实例同时占用端口或写入同一个数据库。新安装可参考 `server/.env.example` 准备环境文件，并创建 `/opt/asset-manager/data`。
+
+使用 [`start_v6.09_ai.sh`](start_v6.09_ai.sh) 启动本地镜像。默认使用 Docker；生产使用 Podman 时，指定容器工具和生产环境文件：
 
 ```bash
-engine=docker # 使用 Podman 时改为 podman
-"$engine" run -d \
-  --name asset-manager-v6.09_ai \
-  --pull=never \
-  --network host \
-  --env-file /opt/asset-manager/.env \
-  -e PORT=8092 \
-  -v /opt/asset-manager/data:/app/server/data \
-  --restart unless-stopped \
-  docker.io/library/asset-manager:6.09_ai
+./start_v6.09_ai.sh
+# Podman 示例：将 ENV_FILE 换成生产原有 .env 路径
+CONTAINER_ENGINE=podman ENV_FILE=/opt/asset-manager/.env ./start_v6.09_ai.sh
 ```
+
+脚本默认使用容器名 `asset-manager-v6.09_ai`、外部端口 `8092`、数据目录 `/opt/asset-manager/data`、环境文件 `/opt/asset-manager/.env`。可分别通过 `CONTAINER_NAME`、`PORT`、`DATA_DIR` 和 `ENV_FILE` 覆盖。
 
 访问 `https://<服务器域名或 IP>:8092`。容器默认启用 HTTPS，首次启动可生成自签证书，证书和数据库都保存在挂载的数据目录。生产环境可沿用现有的受信任 HTTPS 配置。
 
@@ -124,7 +121,6 @@ React 18、TypeScript、Vite 5、Material UI 5、Zustand、Recharts；Express、
 | `server/src/routes/`、`server/src/services/` | API 路由及业务逻辑。 |
 | `server/src/database/` | SQLite 表定义、迁移和初始化数据。 |
 | `Dockerfile`、`docker/start.sh` | 容器构建与启动入口。 |
-| [`docs/系统使用与运维手册.md`](docs/系统使用与运维手册.md) | 通用使用、运维和排错说明；版本相关的路径与部署示例以本 README 为准。 |
 
 ## 使用许可
 
