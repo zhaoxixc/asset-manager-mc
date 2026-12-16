@@ -1,7 +1,7 @@
 import type { Asset, InventoryRecord, InventoryTask } from '../types';
 import { InventoryStatus } from '../types';
 
-type PrintAsset = Pick<Asset, 'assetCode' | 'name' | 'type' | 'department' | 'user' | 'location' |
+type PrintAsset = Pick<Asset, 'assetCode' | 'name' | 'type' | 'department' | 'user' | 'location' | 'detailedLocation' |
   'status' | 'wiredMacs' | 'wirelessMacs' | 'hostnames'> & { remark?: string };
 type PrintRecord = InventoryRecord & { asset?: PrintAsset | null };
 export type PrintableInventoryTask = Omit<InventoryTask, 'records'> & { records: PrintRecord[] };
@@ -23,6 +23,7 @@ export const inventoryPrintColumns: InventoryPrintColumn[] = [
   { key: 'type', label: '资产类型', width: 10, defaultMode: 'fill', value: (r) => r.asset?.type ?? r.assetType },
   { key: 'department', label: '部门', width: 12, defaultMode: 'fill', value: (r) => r.asset?.department ?? r.department },
   { key: 'location', label: '位置', width: 10, defaultMode: 'fill', value: (r) => r.asset?.location ?? r.location },
+  { key: 'detailedLocation', label: '详细位置', width: 13, defaultMode: 'fill', value: (r) => r.asset?.detailedLocation ?? r.detailedLocation },
   { key: 'user', label: '使用人', width: 9, defaultMode: 'fill', value: (r) => r.asset?.user ?? r.assetUser },
   { key: 'assetStatus', label: '资产状态', width: 9, defaultMode: 'omit', value: (r) => r.asset?.status || '' },
   { key: 'wiredMacs', label: '有线 MAC', width: 13, defaultMode: 'omit', value: (r) => r.asset?.wiredMacs?.join('\n') || '' },
@@ -38,24 +39,28 @@ export const inventoryPrintColumns: InventoryPrintColumn[] = [
 
 export type SelectedPrintColumn = { column: InventoryPrintColumn; mode: Exclude<PrintColumnMode, 'omit'> };
 
-export function inventoryScopeText(task: InventoryTask): string {
+export function inventoryScopeText(task: InventoryTask, includeDetailedLocation = true): string {
   const department = task.scope?.department.join('、') ?? task.department;
   const assetType = task.scope?.assetType.join('、') ?? task.assetType;
   const location = task.scope?.location.join('、') ?? task.location;
-  return `部门：${department || '全部部门'} · 类型：${assetType || '全部类型'} · 位置：${location || '全部位置'}`;
+  const detailedLocation = includeDetailedLocation && task.scope?.detailedLocation?.join('、');
+  return `部门：${department || '全部部门'} · 类型：${assetType || '全部类型'} · 位置：${location || '全部位置'}`
+    + (detailedLocation ? ` · 详细位置：${detailedLocation}` : '');
 }
 
-export function inventoryDocument(task: PrintableInventoryTask, selected: SelectedPrintColumn[]) {
+export function inventoryDocument(task: PrintableInventoryTask, selected: SelectedPrintColumn[], spreadsheet = false) {
   const totalWidth = selected.reduce((total, { column }) => total + column.width, 0);
   return {
     title: `${task.name}｜资产盘点清单`,
-    scope: inventoryScopeText(task),
+    scope: inventoryScopeText(task, selected.some(({ column, mode }) => column.key === 'detailedLocation' && mode === 'fill')),
     summary: `创建时间：${task.createdAt}　　资产数量：${task.records.length} 台`,
     signature: '盘点人：________________　　复核人：________________　　盘点日期：________________',
     columns: selected.map(({ column }) => ({ key: column.key, label: column.label, fraction: column.width / totalWidth })),
-    rows: task.records.map((record, index) => selected.map(({ column, mode }) =>
-      mode === 'fill' ? column.value(record, index) || '' : '',
-    )),
+    rows: task.records.map((record, index) => selected.map(({ column, mode }) => {
+      if (mode === 'blank') return '';
+      if (spreadsheet && column.key === 'inventoryStatus') return record.status;
+      return column.value(record, index) || '';
+    })),
   };
 }
 

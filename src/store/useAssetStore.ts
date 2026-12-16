@@ -70,6 +70,7 @@ const useAssetStore = create<AssetState>()((set, get) => ({
       if (f.department) params.department = f.department;
       if (f.status) params.status = f.status;
       if (f.location) params.location = f.location;
+      if (f.detailedLocation?.trim()) params.detailedLocation = f.detailedLocation.trim();
       if (f.sortBy) params.sortBy = f.sortBy;
       if (f.sortOrder) params.sortOrder = f.sortOrder;
 

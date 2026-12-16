@@ -31,7 +31,7 @@ export default function AssetScanPage({ token }: { token: string }) {
   const [actionError, setActionError] = useState<{ message: string; canSwitch: boolean } | null>(null);
   const [details, setDetails] = useState<AssetDetailsData | null>(null);
   const [transferResult, setTransfer] = useState<{ userId: string; form: TransferForm } | null>(null);
-  const [inventoryResult, setInventoryResult] = useState<{ userId: string; result: LatestInventoryResult } | null>(null);
+  const [inventoryResult, setInventoryResult] = useState<{ userId: string; result: LatestInventoryResult & { detailedLocation?: string } } | null>(null);
   const [notice, setNotice] = useState('');
   const [switching, setSwitching] = useState(false);
   const path = `/asset-qr/${encodeURIComponent(token)}`;

@@ -102,6 +102,7 @@ export function AssetDetailsContent({ asset, showRemark = true, loadStatusColors
         <DetailItem label="使用人" value={asset.user} />
         <DetailItem label="购入日期" value={asset.purchaseDate} />
         <DetailItem label="存放位置" value={asset.location} />
+        {asset.detailedLocation !== undefined && <DetailItem label="详细位置" value={asset.detailedLocation} />}
         <MacAddresses label="有线 MAC" addresses={asset.wiredMacs} />
         <MacAddresses label="无线 MAC" addresses={asset.wirelessMacs} />
         <DetailItem label="主机名" value={formatList(asset.hostnames)} span />

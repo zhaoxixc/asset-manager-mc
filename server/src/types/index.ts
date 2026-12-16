@@ -24,6 +24,7 @@ export interface AssetRow {
   purchase_date: string;
   status: string;
   location: string;
+  detailed_location: string;
   remark: string;
   created_at: string;
   updated_at: string;
@@ -67,6 +68,7 @@ export interface InventoryRecordRow {
   department: string;
   asset_type: string;
   location: string;
+  detailed_location: string;
   asset_user: string;
   status: string;
   remark: string;

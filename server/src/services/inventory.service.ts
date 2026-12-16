@@ -15,6 +15,7 @@ const inventoryFilters = {
   department: { table: 'departments', column: 'department' },
   assetType: { table: 'asset_types', column: 'type' },
   location: { table: 'asset_locations', column: 'location' },
+  detailedLocation: { table: 'asset_detailed_locations', column: 'detailed_location' },
 } as const;
 
 type InventoryScope = Record<keyof typeof inventoryFilters, string[]>;
@@ -27,6 +28,7 @@ function taskData({ scope_filters, ...fields }: Record<string, unknown>) {
     department: task.department && task.department !== '全部部门' ? [task.department] : [],
     assetType: task.assetType ? [task.assetType] : [],
     location: task.location ? [task.location] : [],
+    detailedLocation: [],
   };
   if (typeof scope_filters === 'string' && scope_filters) {
     try {
@@ -44,13 +46,14 @@ export class InventoryService {
   private auditLogService: AuditLogService;
   constructor(db: Database, auditLogService: AuditLogService) { this.db = db; this.auditLogService = auditLogService; }
 
-  listLatest(page: number, pageSize: number, keyword = '', status = '') {
+  listLatest(keyword: string, status: string, pagination?: { page: number; pageSize: number }) {
     const conditions: string[] = [];
     const params: string[] = [];
     if (keyword) {
-      conditions.push(`(${['a.asset_code', 'a.name', 'a."user"'].map((field) =>
+      const fields = ['a.asset_code', 'a.name', 'a."user"', 'a.detailed_location'];
+      conditions.push(`(${fields.map((field) =>
         `INSTR(LOWER(${field}), LOWER(?)) > 0`).join(' OR ')})`);
-      params.push(keyword, keyword, keyword);
+      params.push(...fields.map(() => keyword));
     }
     if (status) {
       conditions.push("COALESCE(i.status, '未盘点') = ?");
@@ -58,11 +61,13 @@ export class InventoryService {
     }
     const from = `FROM assets a LEFT JOIN asset_inventory_latest i ON i.asset_id = a.id
       ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}`;
-    const total = Number(this.db.get(`SELECT COUNT(*) AS total ${from}`, params)?.total ?? 0);
+    const limit = pagination ? 'LIMIT ? OFFSET ?' : '';
+    const pageArgs = pagination ? [pagination.pageSize, (pagination.page - 1) * pagination.pageSize] : [];
     const items = this.db.all(`SELECT a.id AS asset_id, a.asset_code, a.name AS asset_name, a.type AS asset_type,
-      a.department, a.location, a."user" AS asset_user, COALESCE(i.status, '未盘点') AS status,
-      i.checked_at, i.checked_by ${from}
-      ORDER BY a.asset_code COLLATE NOCASE, a.id LIMIT ? OFFSET ?`, [...params, pageSize, (page - 1) * pageSize]);
+       a.department, a.location, a.detailed_location, a."user" AS asset_user, COALESCE(i.status, '未盘点') AS status,
+       i.checked_at, i.checked_by ${from}
+       ORDER BY a.asset_code COLLATE NOCASE, a.id ${limit}`, [...params, ...pageArgs]);
+    const total = pagination ? Number(this.db.get(`SELECT COUNT(*) AS total ${from}`, params)?.total ?? 0) : items.length;
     return { items: items.map(toCamelCase), total };
   }
 
@@ -108,14 +113,15 @@ export class InventoryService {
     const rows = this.db.all(`SELECT r.*,
       a.id AS current_id, a.asset_code AS current_asset_code, a.name AS current_name,
       a.type AS current_type, a.department AS current_department, a."user" AS current_user,
-      a.location AS current_location, a.status AS current_status, a.wired_macs AS current_wired_macs,
+      a.location AS current_location, a.detailed_location AS current_detailed_location,
+      a.status AS current_status, a.wired_macs AS current_wired_macs,
       a.wireless_macs AS current_wireless_macs, a.hostnames AS current_hostnames
       ${includeAssetRemark ? ', a.remark AS current_remark' : ''}
       FROM inventory_records r LEFT JOIN assets a ON a.id = r.asset_id
       WHERE r.task_id = ? ORDER BY r.created_at, r.rowid`, [id]);
     const records = rows.map(({
       current_id, current_asset_code, current_name, current_type, current_department, current_user,
-      current_location, current_status, current_wired_macs, current_wireless_macs, current_hostnames,
+      current_location, current_detailed_location, current_status, current_wired_macs, current_wireless_macs, current_hostnames,
       current_remark, ...record
     }) => ({
       ...toCamelCase(record),
@@ -126,6 +132,7 @@ export class InventoryService {
         department: current_department,
         user: current_user,
         location: current_location,
+        detailedLocation: current_detailed_location,
         status: current_status,
         wiredMacs: parseAssetValues(current_wired_macs),
         wirelessMacs: parseAssetValues(current_wireless_macs),
@@ -137,7 +144,7 @@ export class InventoryService {
   }
 
   filterOptions(): InventoryScope {
-    const options: InventoryScope = { department: [], assetType: [], location: [] };
+    const options: InventoryScope = { department: [], assetType: [], location: [], detailedLocation: [] };
     for (const key of filterKeys) {
       const { table, column } = inventoryFilters[key];
       const configured = this.db.all(`SELECT name FROM ${table} ORDER BY ${CATALOG_ORDER[table]}`);
@@ -153,7 +160,7 @@ export class InventoryService {
     const selectedFilters = filterKeys.filter((key) => scope[key].length > 0);
     const conditions = selectedFilters.map((key) => `TRIM(${inventoryFilters[key].column}) IN (SELECT value FROM json_each(?))`);
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const assets = this.db.all(`SELECT id, asset_code, name, department, type, location, "user" FROM assets ${where}
+    const assets = this.db.all(`SELECT id, asset_code, name, department, type, location, detailed_location, "user" FROM assets ${where}
       ORDER BY department COLLATE NOCASE, type COLLATE NOCASE, location COLLATE NOCASE, asset_code`, selectedFilters.map((key) => JSON.stringify(scope[key])));
     if (!assets.length) return null;
 
@@ -165,12 +172,12 @@ export class InventoryService {
       this.db.run('INSERT INTO inventory_tasks (id, name, department, asset_type, location, scope_filters) VALUES (?, ?, ?, ?, ?, ?)',
         [taskId, params.name, department, assetType, location, JSON.stringify(scope)]);
       for (const asset of assets) {
-        this.db.run(`INSERT INTO inventory_records (id, task_id, asset_id, asset_code, asset_name, department, asset_type, location, asset_user)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [uuidv4(), taskId, asset.id, asset.asset_code, asset.name, asset.department, asset.type, asset.location, asset.user]);
+        this.db.run(`INSERT INTO inventory_records (id, task_id, asset_id, asset_code, asset_name, department, asset_type, location, detailed_location, asset_user)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [uuidv4(), taskId, asset.id, asset.asset_code, asset.name, asset.department, asset.type, asset.location, asset.detailed_location, asset.user]);
       }
       this.auditLogService.create({ userId: params.userId, username: params.username, action: '创建盘点任务', resource: 'inventory',
-        detail: `${params.name}（${taskId}）：部门 ${department}；类型 ${assetType || '全部'}；位置 ${location || '全部'}；共 ${assets.length} 台`, ip: params.ip });
+        detail: `${params.name}（${taskId}）：部门 ${department}；类型 ${assetType || '全部'}；位置 ${location || '全部'}；详细位置 ${scope.detailedLocation.join('、') || '全部'}；共 ${assets.length} 台`, ip: params.ip });
     });
     return this.getTask(taskId);
   }

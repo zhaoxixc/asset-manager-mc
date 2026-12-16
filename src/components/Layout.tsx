@@ -117,6 +117,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
   const [userMenuAnchor, setUserMenuAnchor] = useState<null | HTMLElement>(null);
   const [changePasswordOpen, setChangePasswordOpen] = useState<boolean>(false);
   const [unreadTransfers, setUnreadTransfers] = useState(0);
+  const [approvalId, setApprovalId] = useState('');
   const companyName = useBrandingStore((s) => s.companyName);
   const companyLogo = useBrandingStore((s) => s.companyLogo);
 
@@ -171,6 +172,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
   /** 侧栏菜单切换（离开资产页时清除跳转筛选） */
   const handleNavPageChange = (page: string) => {
     if (page !== 'assets') setAssetJump(null);
+    setApprovalId('');
     onPageChange(page);
     setMobileOpen(false);
   };
@@ -185,7 +187,10 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
       return <AssetTable globalSearch={globalSearch} jumpFilter={assetJump} />;
     }
     if (currentPage === 'transfers' || currentPage === 'transfer-messages') {
-      return <TransferCenter key={currentPage} messages={currentPage === 'transfer-messages'} onRead={setUnreadTransfers} />;
+      return <TransferCenter key={`${currentPage}:${approvalId}`} messages={currentPage === 'transfer-messages'}
+        approvalId={approvalId} onRead={setUnreadTransfers}
+        onOpenApproval={(id) => { setApprovalId(id); onPageChange('transfers'); }}
+        onClearApproval={() => setApprovalId('')} />;
     }
     const Component = pageComponents[currentPage];
     if (!Component) return <Dashboard globalSearch={globalSearch} />;
@@ -347,7 +352,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
               noWrap
               sx={{ mr: 3, fontWeight: 600, color: 'primary.main' }}
             >
-               {currentPage === 'transfer-messages' ? '转交通知' : visibleNavItems.find((n) => n.key === currentPage)?.label || '统计看板'}
+                {currentPage === 'transfer-messages' ? '站内消息' : visibleNavItems.find((n) => n.key === currentPage)?.label || '统计看板'}
             </Typography>
             {/* 全局搜索框 */}
             <TextField
@@ -375,8 +380,8 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
             {/* 当前用户信息 + 菜单 */}
             {currentUser && (
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Tooltip title="转交通知">
-                  <IconButton aria-label="转交通知" onClick={() => handleNavPageChange('transfer-messages')}>
+                <Tooltip title="站内消息">
+                  <IconButton aria-label="站内消息" onClick={() => handleNavPageChange('transfer-messages')}>
                     <Badge badgeContent={unreadTransfers} color="error"><NotificationIcon /></Badge>
                   </IconButton>
                 </Tooltip>

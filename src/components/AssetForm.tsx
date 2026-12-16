@@ -106,6 +106,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
   const [assetTypes, setAssetTypes] = useState<AssetTypeItem[]>([]);
   const [assetStatuses, setAssetStatuses] = useState<AssetStatusItem[]>([]);
   const [assetLocations, setAssetLocations] = useState<string[]>([]);
+  const [detailedLocations, setDetailedLocations] = useState<string[]>([]);
   const [codePrefixes, setCodePrefixes] = useState<CodePrefixItem[]>([]);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
   const [userOptions, setUserOptions] = useState<UserOption[]>([]);
@@ -122,6 +123,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
     purchaseDate: '',
     status: '在用',
     location: '',
+    detailedLocation: '',
     remark: '',
     wiredMacs: [],
     wirelessMacs: [],
@@ -158,6 +160,9 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
       api.get('/asset-locations').then((res) => {
         setAssetLocations((res.data.data as { name: string }[]).map(({ name }) => name));
       }).catch(() => { setAssetLocations([]); });
+      api.get('/asset-detailed-locations').then((res) => {
+        setDetailedLocations((res.data.data as { name: string }[]).map(({ name }) => name));
+      }).catch(() => { setDetailedLocations([]); });
       api.get('/code-prefixes').then((res) => { setCodePrefixes(res.data.data || []); }).catch(() => { setCodePrefixes([]); });
       api.get('/users/options').then((res) => { setUserOptions(res.data.data || []); }).catch(() => { setUserOptions([]); });
       // 部门实时拉取，确保其他会话新增的部门立即可选
@@ -178,6 +183,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         purchaseDate: editingAsset.purchaseDate,
         status: editingAsset.status,
         location: editingAsset.location,
+        detailedLocation: editingAsset.detailedLocation ?? '',
         remark: editingAsset.remark,
         wiredMacs: Array.isArray(editingAsset.wiredMacs) ? editingAsset.wiredMacs : [],
         wirelessMacs: Array.isArray(editingAsset.wirelessMacs) ? editingAsset.wirelessMacs : [],
@@ -196,6 +202,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         purchaseDate: '',
         status: assetStatuses.length > 0 ? assetStatuses[0].name : '在用',
         location: '',
+        detailedLocation: '',
         remark: '',
         wiredMacs: [],
         wirelessMacs: [],
@@ -456,6 +463,20 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
               onChange={(_, location) => handleChange('location', location ?? '')}
               noOptionsText={locationOptions.length ? '没有匹配的位置' : '请先在「资产位置」中添加预设'}
               renderInput={(params) => <TextField {...params} label="存放位置" />}
+            />
+            <Autocomplete
+              freeSolo
+              forcePopupIcon
+              size="small"
+              options={detailedLocations}
+              value={formData.detailedLocation || null}
+              inputValue={formData.detailedLocation}
+              onChange={(_, value) => handleChange('detailedLocation', value ?? '')}
+              onInputChange={(_, value, reason) => {
+                if (reason === 'input' || reason === 'clear') handleChange('detailedLocation', value);
+              }}
+              renderInput={(params) => <TextField {...params} label="详细位置" placeholder="选择预设或直接填写" />}
+              sx={{ mt: 2 }}
             />
           </Grid>
           <Grid item xs={12}>

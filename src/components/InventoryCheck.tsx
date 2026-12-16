@@ -25,8 +25,8 @@ const inventoryStatusMap: Record<string, { bg: string; color: string }> = {
   '异常': { bg: '#fce8e6', color: '#ea4335' },
 };
 
-const emptyScope: InventoryScope = { department: [], assetType: [], location: [] };
-const scopeFields = [['department', '部门'], ['assetType', '资产类型'], ['location', '位置']] as const;
+const emptyScope: InventoryScope = { department: [], assetType: [], location: [], detailedLocation: [] };
+const scopeFields = [['department', '部门'], ['assetType', '资产类型'], ['location', '位置'], ['detailedLocation', '详细位置']] as const;
 
 interface InventoryCheckProps {
   globalSearch: string;
@@ -183,6 +183,7 @@ const InventoryCheck: React.FC<InventoryCheckProps> = () => {
                     <TableCell sx={{ fontWeight: 600 }}>资产类型</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>部门</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>位置</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>详细位置</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>使用人</TableCell>
                     <TableCell sx={{ fontWeight: 600 }} align="center">盘点状态</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>盘点时间</TableCell>
@@ -196,11 +197,12 @@ const InventoryCheck: React.FC<InventoryCheckProps> = () => {
                     return (
                       <TableRow key={record.id} hover>
                         <TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{record.assetCode}</Typography></TableCell>
-                         <TableCell>{record.assetName}</TableCell>
-                         <TableCell>{record.assetType || '—'}</TableCell>
-                         <TableCell>{record.department}</TableCell>
-                         <TableCell>{record.location || '—'}</TableCell>
-                         <TableCell>{record.assetUser || '—'}</TableCell>
+                        <TableCell>{record.assetName}</TableCell>
+                        <TableCell>{record.assetType || '—'}</TableCell>
+                        <TableCell>{record.department}</TableCell>
+                        <TableCell>{record.location || '—'}</TableCell>
+                        <TableCell sx={{ overflowWrap: 'anywhere', minWidth: 100 }}>{record.detailedLocation || '—'}</TableCell>
+                        <TableCell>{record.assetUser || '—'}</TableCell>
                         <TableCell align="center"><Chip label={record.status} size="small" sx={{ bgcolor: sMap.bg, color: sMap.color, fontWeight: 600, fontSize: '0.75rem' }} /></TableCell>
                         <TableCell>{record.checkedAt || '-'}</TableCell>
                         <TableCell>{record.remark || '-'}</TableCell>

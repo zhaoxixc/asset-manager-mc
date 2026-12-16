@@ -25,16 +25,24 @@ export function createAssetTransferRouter(db: Database) {
       }
     };
 
-  const page = (req: Request) => Math.max(1, Math.min(100_000, parseInt(String(req.query.page), 10) || 1));
+  const listOptions = (req: Request) => ({
+    page: Math.max(1, parseInt(String(req.query.page), 10) || 1),
+    pageSize: Math.max(1, Math.min(100, parseInt(String(req.query.pageSize), 10) || 20)),
+    sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : '',
+    sortOrder: req.query.sortOrder === 'asc' ? 'ASC' as const : 'DESC' as const,
+  });
   router.get('/', handler((req, actor) => {
     const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
     if (keyword.length > 200) throw new TransferError(400, '搜索关键词不能超过 200 字');
-    return service.list(actor, page(req), keyword);
+    const transferId = typeof req.query.transferId === 'string' ? req.query.transferId : '';
+    return service.list(actor, listOptions(req), keyword, transferId);
   }));
   router.get('/notifications/count', handler((_req, actor) => ({ unread: service.unread(actor) })));
-  router.get('/notifications', handler((req, actor) => service.notifications(actor, page(req))));
+  router.get('/notifications', handler((req, actor) => service.notifications(actor, listOptions(req),
+    typeof req.query.readState === 'string' ? req.query.readState : '')));
   router.post('/notifications/read', handler((_req, actor) => service.markRead(actor)));
   router.post('/notifications/:id/read', handler((req, actor) => service.openNotification(actor, String(req.params.id))));
+  router.delete('/notifications/:id', handler((req, actor) => service.deleteNotification(actor, String(req.params.id))));
 
   router.post('/', handler((req, actor) => {
     const { assetId, recipientId, direct, note } = req.body || {};
@@ -56,6 +64,7 @@ export function createAssetTransferRouter(db: Database) {
   }));
 
   router.post('/:id/retry-mail', handler((req, actor) => service.retryMail(actor, String(req.params.id))));
+  router.delete('/:id', handler((req, actor) => service.deleteTransfer(actor, String(req.params.id))));
   const dispatch = () => void service.sendPendingMail().catch((err) => console.error('[Transfer mail]', err));
   dispatch();
   setInterval(dispatch, 15_000).unref();

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS assets (
   purchase_date TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT '在用',
   location TEXT NOT NULL DEFAULT '',
+  detailed_location TEXT NOT NULL DEFAULT '',
   remark TEXT NOT NULL DEFAULT '',
   wired_macs TEXT NOT NULL DEFAULT '[]',
   wireless_macs TEXT NOT NULL DEFAULT '[]',
@@ -65,6 +66,14 @@ CREATE TABLE IF NOT EXISTS asset_locations (
   updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS asset_detailed_locations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 -- 盘点任务表
 CREATE TABLE IF NOT EXISTS inventory_tasks (
   id TEXT PRIMARY KEY,
@@ -87,6 +96,7 @@ CREATE TABLE IF NOT EXISTS inventory_records (
   department TEXT NOT NULL DEFAULT '',
   asset_type TEXT NOT NULL DEFAULT '',
   location TEXT NOT NULL DEFAULT '',
+  detailed_location TEXT NOT NULL DEFAULT '',
   asset_user TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT '未盘点',
   remark TEXT NOT NULL DEFAULT '',
@@ -154,7 +164,8 @@ CREATE TABLE IF NOT EXISTS asset_transfers (
   note TEXT NOT NULL DEFAULT '',
   decision_note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-  decided_at TEXT
+  decided_at TEXT,
+  deleted_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_transfers_pending
   ON asset_transfers(asset_id) WHERE status = 'pending';
@@ -170,9 +181,11 @@ CREATE TABLE IF NOT EXISTS transfer_notifications (
   email_status TEXT NOT NULL DEFAULT 'none',
   email_attempts INTEGER NOT NULL DEFAULT 0,
   email_next_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-  email_error TEXT NOT NULL DEFAULT ''
+  email_error TEXT NOT NULL DEFAULT '',
+  deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_transfer_notifications_user ON transfer_notifications(user_id, read_at);
+CREATE INDEX IF NOT EXISTS idx_transfer_notifications_transfer ON transfer_notifications(transfer_id);
 CREATE INDEX IF NOT EXISTS idx_transfer_notifications_mail ON transfer_notifications(email_status, email_next_at);
 
 -- 审计日志表

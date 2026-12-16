@@ -12,7 +12,7 @@ type Result = InventoryStatus.CHECKED | InventoryStatus.ABNORMAL;
 export default function ScanInventoryDialog({ path, assetCode, current, onClose, onSaved }: {
   path: string;
   assetCode: string;
-  current: LatestInventoryResult;
+  current: LatestInventoryResult & { detailedLocation?: string };
   onClose: () => void;
   onSaved: (result: LatestInventoryResult) => void;
 }) {
@@ -40,6 +40,7 @@ export default function ScanInventoryDialog({ path, assetCode, current, onClose,
       <DialogTitle>扫码盘点</DialogTitle>
       <DialogContent dividers>
         <Typography sx={{ mb: 1, overflowWrap: 'anywhere' }}>资产编号：{assetCode}</Typography>
+        <Typography variant="body2" sx={{ mb: 1, overflowWrap: 'anywhere' }}>详细位置：{current.detailedLocation || '—'}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           当前状态：{latestInventoryStatusLabels[current.status]}{current.checkedAt ? ` · ${current.checkedAt.split('.')[0]}` : ''}
         </Typography>

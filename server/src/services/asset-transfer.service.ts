@@ -10,6 +10,7 @@ import { httpOrigin } from '../utils/http-origin.js';
 type Row = Record<string, unknown>;
 type Decision = 'approved' | 'rejected' | 'cancelled';
 export type TransferActor = { id: string; username: string; role: string; ip: string; siteOrigin?: string };
+type ListOptions = { page: number; pageSize: number; sortBy: string; sortOrder: 'ASC' | 'DESC' };
 
 export class TransferError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -17,6 +18,15 @@ export class TransferError extends Error {
 
 const ACTIVE = "status = 'active' AND ldap_out_of_scope = 0";
 const NOW = "datetime('now', 'localtime')";
+const noticeSort = new Map([
+  ['title', 'title COLLATE NOCASE'], ['message', 'message COLLATE NOCASE'],
+  ['createdAt', 'created_at'], ['readAt', '(read_at IS NOT NULL)'],
+]);
+
+function pagination(total: number, options: ListOptions) {
+  const page = Math.min(options.page, Math.max(1, Math.ceil(total / options.pageSize)));
+  return { page, offset: (page - 1) * options.pageSize };
+}
 const escapeHtml = (text: string) => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 
 function transferMail(job: Row) {
@@ -79,17 +89,21 @@ export class AssetTransferService {
     return { id, username: String(row.username), role: String(row.role), ip, siteOrigin };
   }
 
-  list(actor: TransferActor, page: number, keyword = '') {
+  list(actor: TransferActor, options: ListOptions, keyword: string, transferId: string) {
     const requesterUsername = `COALESCE(NULLIF(t.requester_username, ''),
       CASE WHEN t.requester_id = t.from_user_id THEN t.from_username END, u.username, '')`;
     const requesterName = `COALESCE(NULLIF(t.requester_name, ''),
       CASE WHEN t.requester_id = t.from_user_id THEN NULLIF(t.from_name, '') END,
       NULLIF(u.cn_name, ''), NULLIF(u.real_name, ''), '')`;
-    const conditions: string[] = [];
+    const conditions = ['t.deleted_at IS NULL'];
     const args: unknown[] = [];
     if (actor.role !== 'super_admin') {
       conditions.push("(t.from_user_id = ? OR (t.to_user_id = ? AND t.status = 'approved'))");
       args.push(actor.id, actor.id);
+    }
+    if (transferId) {
+      conditions.push('t.id = ?');
+      args.push(transferId);
     }
     if (keyword) {
       const fields = ['t.asset_code', requesterUsername, requesterName, 't.from_name', 't.from_username', 't.to_name', 't.to_username'];
@@ -97,15 +111,58 @@ export class AssetTransferService {
       args.push(...fields.map(() => keyword));
     }
     const from = `FROM asset_transfers t LEFT JOIN users u ON u.id = t.requester_id
-      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}`;
-    const total = this.db.get(`SELECT COUNT(*) AS count ${from}`, args)?.count;
+      WHERE ${conditions.join(' AND ')}`;
+    const total = Number(this.db.get(`SELECT COUNT(*) AS count ${from}`, args)?.count ?? 0);
+    const { page, offset } = pagination(total, options);
+    const sort = new Map([
+      ['asset', 't.asset_name COLLATE NOCASE'],
+      ['requester', `COALESCE(NULLIF(${requesterName}, ''), ${requesterUsername}) COLLATE NOCASE`],
+      ['from', 't.from_name COLLATE NOCASE'], ['to', 't.to_name COLLATE NOCASE'],
+      ['status', "CASE t.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 WHEN 'rejected' THEN 2 ELSE 3 END"],
+      ['createdAt', 't.created_at'], ['decidedAt', 't.decided_at'], ['note', 't.note COLLATE NOCASE'],
+    ]).get(options.sortBy);
+    const orderBy = sort ? `${sort} ${options.sortOrder}` : "(t.status = 'pending') DESC, t.created_at DESC";
     const items = this.db.all(`SELECT t.*,
-       ${requesterUsername} AS display_requester_username, ${requesterName} AS display_requester_name,
-       EXISTS(SELECT 1 FROM transfer_notifications n WHERE n.transfer_id = t.id AND n.email_status = 'pending') AS mail_pending,
-       EXISTS(SELECT 1 FROM transfer_notifications n WHERE n.transfer_id = t.id AND n.email_status = 'failed') AS mail_failed
+       ${requesterUsername} AS display_requester_username, ${requesterName} AS display_requester_name
        ${from}
-      ORDER BY (t.status = 'pending') DESC, t.created_at DESC, t.rowid DESC LIMIT 20 OFFSET ?`, [...args, (page - 1) * 20]);
-    return { items: items.map(toCamelCase), total };
+       ORDER BY ${orderBy}, t.rowid DESC LIMIT ? OFFSET ?`, [...args, options.pageSize, offset]);
+    if (!items.length) return { items: [], total, page };
+
+    const mailByTransfer = new Map<unknown, Row[]>();
+    const mail = this.db.all(`SELECT id, transfer_id, user_id, email_status, email_error FROM transfer_notifications
+      WHERE transfer_id IN (${items.map(() => '?').join(',')}) AND email_status IN ('pending', 'sent', 'failed')
+      ORDER BY rowid`, items.map(({ id }) => id));
+    for (const row of mail) {
+      const jobs = mailByTransfer.get(row.transfer_id) ?? [];
+      jobs.push(row);
+      mailByTransfer.set(row.transfer_id, jobs);
+    }
+
+    return {
+      items: items.map((item) => {
+        const jobs = mailByTransfer.get(item.id) ?? [];
+        const result = {
+          ...toCamelCase(item),
+          mailPending: Number(jobs.some((job) => job.email_status === 'pending')),
+          mailFailed: Number(jobs.some((job) => job.email_status === 'failed')),
+        };
+        if (actor.role !== 'super_admin') return result;
+        return {
+          ...result,
+          mailRecipients: jobs.map((job) => {
+            const originalOwner = job.user_id === item.from_user_id;
+            return {
+              id: job.id,
+              name: originalOwner ? item.from_name : item.to_name,
+              username: originalOwner ? item.from_username : item.to_username,
+              status: job.email_status,
+              error: job.email_error,
+            };
+          }),
+        };
+      }),
+      total, page,
+    };
   }
 
   private notify(transferId: unknown, userId: unknown, title: string, message: string, email = false) {
@@ -184,7 +241,7 @@ export class AssetTransferService {
 
   decide(actor: TransferActor, id: string, decision: 'approved' | 'rejected', note: string) {
     if (actor.role !== 'super_admin') throw new TransferError(403, '只有超级管理员可以审批');
-    const transfer = this.db.get('SELECT * FROM asset_transfers WHERE id = ?', [id]);
+    const transfer = this.db.get('SELECT * FROM asset_transfers WHERE id = ? AND deleted_at IS NULL', [id]);
     if (!transfer) throw new TransferError(404, '转交申请不存在');
     if (transfer.status !== 'pending') throw new TransferError(409, '该申请已处理');
     const asset = this.db.get('SELECT u.id AS owner_id FROM assets a LEFT JOIN users u ON u.username = a.owner_username WHERE a.id = ?', [transfer.asset_id]);
@@ -213,30 +270,35 @@ export class AssetTransferService {
     this.record(actor, transfer, decision === 'approved' && transfer.kind === 'direct' ? '直接转交资产' : title, message);
   }
 
-  notifications(actor: TransferActor, page: number) {
+  notifications(actor: TransferActor, options: ListOptions, readState: string) {
+    const filter = readState === 'read' ? ' AND read_at IS NOT NULL' : readState === 'unread' ? ' AND read_at IS NULL' : '';
+    const from = `FROM transfer_notifications WHERE user_id = ? AND deleted_at IS NULL${filter}`;
+    const total = Number(this.db.get(`SELECT COUNT(*) AS count ${from}`, [actor.id])?.count ?? 0);
+    const { page, offset } = pagination(total, options);
+    const orderBy = noticeSort.get(options.sortBy) ?? 'created_at';
     return {
       unread: this.unread(actor),
-      total: this.db.get('SELECT COUNT(*) AS count FROM transfer_notifications WHERE user_id = ?', [actor.id])?.count,
-      items: this.db.all(`SELECT id, transfer_id, title, message, created_at, read_at FROM transfer_notifications
-        WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20 OFFSET ?`, [actor.id, (page - 1) * 20]).map(toCamelCase),
+      total, page,
+      items: this.db.all(`SELECT id, transfer_id, title, message, created_at, read_at ${from}
+        ORDER BY ${orderBy} ${options.sortOrder}, rowid DESC LIMIT ? OFFSET ?`, [actor.id, options.pageSize, offset]).map(toCamelCase),
     };
   }
 
   unread(actor: TransferActor) {
-    return this.db.get('SELECT COUNT(*) AS count FROM transfer_notifications WHERE user_id = ? AND read_at IS NULL', [actor.id])?.count || 0;
+    return this.db.get('SELECT COUNT(*) AS count FROM transfer_notifications WHERE user_id = ? AND read_at IS NULL AND deleted_at IS NULL', [actor.id])?.count || 0;
   }
 
   markRead(actor: TransferActor) {
-    this.db.run(`UPDATE transfer_notifications SET read_at = ${NOW} WHERE user_id = ? AND read_at IS NULL`, [actor.id]);
+    this.db.run(`UPDATE transfer_notifications SET read_at = ${NOW} WHERE user_id = ? AND read_at IS NULL AND deleted_at IS NULL`, [actor.id]);
     this.db.scheduleSave();
     return { unread: this.unread(actor) };
   }
 
   openNotification(actor: TransferActor, id: string) {
-    const notice = this.db.get(`SELECT n.id, n.title, n.message, n.created_at, n.read_at,
-      t.asset_code, t.asset_name, t.status AS transfer_status
+    const notice = this.db.get(`SELECT n.id, n.transfer_id, n.title, n.message, n.created_at, n.read_at,
+      t.asset_code, t.asset_name, t.status AS transfer_status, t.deleted_at AS transfer_deleted_at
       FROM transfer_notifications n LEFT JOIN asset_transfers t ON t.id = n.transfer_id
-      WHERE n.id = ? AND n.user_id = ?`, [id, actor.id]);
+      WHERE n.id = ? AND n.user_id = ? AND n.deleted_at IS NULL`, [id, actor.id]);
     if (!notice) throw new TransferError(404, '通知不存在');
     if (!notice.read_at) {
       this.db.run(`UPDATE transfer_notifications SET read_at = ${NOW} WHERE id = ? AND user_id = ? AND read_at IS NULL`, [id, actor.id]);
@@ -246,9 +308,33 @@ export class AssetTransferService {
     return { notice: toCamelCase(notice), unread: this.unread(actor) };
   }
 
+  deleteNotification(actor: TransferActor, id: string) {
+    if (actor.role !== 'super_admin') throw new TransferError(403, '只有超级管理员可以删除通知');
+    const notice = this.db.get('SELECT title, transfer_id FROM transfer_notifications WHERE id = ? AND user_id = ? AND deleted_at IS NULL', [id, actor.id]);
+    if (!notice) throw new TransferError(404, '通知不存在');
+    this.db.transaction(() => {
+      this.db.run(`UPDATE transfer_notifications SET deleted_at = ${NOW} WHERE id = ?`, [id]);
+      this.audit.create({ userId: actor.id, username: actor.username, action: '删除站内消息', resource: 'asset-transfers',
+        detail: `${notice.title}（消息 ${id}，转交 ${notice.transfer_id}）`, ip: actor.ip });
+    });
+    return { unread: this.unread(actor) };
+  }
+
+  deleteTransfer(actor: TransferActor, id: string) {
+    if (actor.role !== 'super_admin') throw new TransferError(403, '只有超级管理员可以删除转交记录');
+    const transfer = this.db.get('SELECT * FROM asset_transfers WHERE id = ? AND deleted_at IS NULL', [id]);
+    if (!transfer) throw new TransferError(404, '转交记录不存在');
+    this.db.transaction(() => {
+      if (transfer.status === 'pending') this.finish(actor, transfer, 'cancelled', '超级管理员删除了待审批的转交申请');
+      this.db.run(`UPDATE asset_transfers SET deleted_at = ${NOW} WHERE id = ?`, [id]);
+      this.record(actor, transfer, '删除转交记录', `${transfer.asset_name}（转交 ${id}，删除前状态：${transfer.status}）`);
+    });
+    return { deleted: true };
+  }
+
   retryMail(actor: TransferActor, transferId: string) {
     if (actor.role !== 'super_admin') throw new TransferError(403, '只有超级管理员可以重试邮件');
-    const transfer = this.db.get('SELECT * FROM asset_transfers WHERE id = ?', [transferId]);
+    const transfer = this.db.get('SELECT * FROM asset_transfers WHERE id = ? AND deleted_at IS NULL', [transferId]);
     const count = this.db.get("SELECT COUNT(*) AS count FROM transfer_notifications WHERE transfer_id = ? AND email_status = 'failed'", [transferId]);
     if (!transfer || !count?.count) return;
     this.db.transaction(() => {

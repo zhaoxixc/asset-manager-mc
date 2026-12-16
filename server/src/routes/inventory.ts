@@ -6,6 +6,8 @@ import { authMiddleware } from '../middleware/auth.js';
 import { success, error, paginate } from '../utils/response.js';
 import { auditRequest } from '../utils/audit-request.js';
 
+const exportFormats = new Map([['word', 'Word'], ['pdf', 'PDF'], ['xlsx', 'Excel'], ['csv', 'CSV']]);
+
 function parseFilter(value: unknown): string[] | null {
   const values = Array.isArray(value) ? value : [value];
   if (!values.every((item): item is string => typeof item === 'string')) return null;
@@ -23,18 +25,31 @@ export function createInventoryRouter(db: Database): Router {
     res.json(success(inventoryService.filterOptions()));
   });
 
-  router.get('/latest', (req, res) => {
-    const page = Math.max(1, Math.min(100_000, parseInt(String(req.query.page), 10) || 1));
-    const pageSize = Math.max(1, Math.min(100, parseInt(String(req.query.pageSize), 10) || 20));
+  const latestList = (exporting: boolean) => (req: Request, res: Response) => {
     const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
     const status = typeof req.query.status === 'string' ? req.query.status : '';
     if (keyword.length > 200 || !['', '未盘点', '已盘点', '异常'].includes(status)) {
       res.status(400).json(error(40000, '搜索关键词或盘点状态无效'));
       return;
     }
-    const { items, total } = inventoryService.listLatest(page, pageSize, keyword, status);
+    if (exporting) {
+      const format = String(req.query.format);
+      if (format !== 'xlsx' && format !== 'csv') {
+        res.status(400).json(error(40000, '请选择 Excel 或 CSV 格式'));
+        return;
+      }
+      const { items, total } = inventoryService.listLatest(keyword, status);
+      auditRequest(auditLogService, req, `请求导出长期盘点清单 ${exportFormats.get(format)}`, 'inventory', `共 ${total} 台资产`);
+      res.json(success(items));
+      return;
+    }
+    const page = Math.max(1, Math.min(100_000, parseInt(String(req.query.page), 10) || 1));
+    const pageSize = Math.max(1, Math.min(100, parseInt(String(req.query.pageSize), 10) || 20));
+    const { items, total } = inventoryService.listLatest(keyword, status, { page, pageSize });
     res.json(paginate(items, total, page, pageSize));
-  });
+  };
+  router.get('/latest', latestList(false));
+  router.get('/latest/export', latestList(true));
 
   /** GET /api/inventory/tasks - 盘点任务列表 */
   router.get('/tasks', (_req: Request, res: Response) => {
@@ -44,7 +59,7 @@ export function createInventoryRouter(db: Database): Router {
 
   /** POST /api/inventory/tasks - 创建盘点任务 */
   router.post('/tasks', (req: Request, res: Response) => {
-    const { name, department = '', assetType = '', location = '' } = req.body || {};
+    const { name, department = '', assetType = '', location = '', detailedLocation = '' } = req.body || {};
     if (typeof name !== 'string' || !name.trim()) {
       res.status(400).json(error(40000, '任务名称不能为空'));
       return;
@@ -52,7 +67,8 @@ export function createInventoryRouter(db: Database): Router {
     const departments = parseFilter(department);
     const assetTypes = parseFilter(assetType);
     const locations = parseFilter(location);
-    if (!departments || !assetTypes || !locations) {
+    const detailedLocations = parseFilter(detailedLocation);
+    if (!departments || !assetTypes || !locations || !detailedLocations) {
       res.status(400).json(error(40000, '盘点筛选条件无效'));
       return;
     }
@@ -63,7 +79,7 @@ export function createInventoryRouter(db: Database): Router {
 
     const task = inventoryService.createTask({
       name: name.trim(),
-      scope: { department: departments, assetType: assetTypes, location: locations },
+      scope: { department: departments, assetType: assetTypes, location: locations, detailedLocation: detailedLocations },
       userId,
       username,
       ip,
@@ -83,8 +99,8 @@ export function createInventoryRouter(db: Database): Router {
       res.status(404).json(error(40400, '盘点任务不存在'));
       return;
     }
-    const format = req.body?.format;
-    const action = format === 'word' ? '请求导出盘点清单 Word' : format === 'pdf' ? '请求导出盘点清单 PDF' : '请求打印盘点清单';
+    const format = exportFormats.get(req.body?.format);
+    const action = format ? `请求导出盘点清单 ${format}` : '请求打印盘点清单';
     auditRequest(auditLogService, req, action, 'inventory', `${task.name}（${id}），共 ${task.records.length} 台资产`);
     res.json(success(task));
   });

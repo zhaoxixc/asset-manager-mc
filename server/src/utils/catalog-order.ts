@@ -5,6 +5,7 @@ export const CATALOG_ORDER = {
   asset_statuses: 'sort_order, created_at, id',
   asset_types: 'sort_order, created_at, rowid',
   asset_locations: 'sort_order, name COLLATE NOCASE, name',
+  asset_detailed_locations: 'sort_order, name COLLATE NOCASE, name',
   departments: 'sort_order, created_at, rowid',
 } as const;
 

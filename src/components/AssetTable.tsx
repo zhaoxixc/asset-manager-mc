@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { alpha } from '@mui/material/styles';
 import {
   Box,
   Card,
@@ -59,7 +60,8 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100];
 const MIN_COL_WIDTH = 50;
 const CHECKBOX_COLUMN_WIDTH = 42;
 const ACTION_COLUMN_WIDTH = 228;
-const COLUMN_VIEW_KEY = 'asset-table-view-v2';
+const COLUMN_VIEW_KEY = 'asset-table-view-v3';
+const LEGACY_COLUMN_VIEW_KEY = 'asset-table-view-v2';
 const MAC_COLUMN_KEYS = new Set(['wiredMacs', 'wirelessMacs']);
 const CELL_PADDING = 12;
 const widthForCharacters = (count: number, characterWidth = 14) => count * characterWidth + CELL_PADDING * 2;
@@ -81,6 +83,7 @@ const ALL_COLUMNS: ColumnDef[] = [
   { key: 'user', label: '使用人', width: widthForCharacters(4), sortable: true },
   { key: 'status', label: '状态', width: 70, sortable: true },
   { key: 'location', label: '位置', width: widthForCharacters(6), sortable: true },
+  { key: 'detailedLocation', label: '详细位置', width: widthForCharacters(10), sortable: true },
   { key: 'wiredMacs', label: '有线 MAC', width: MAC_WIDTH, sortable: true },
   { key: 'wirelessMacs', label: '无线 MAC', width: MAC_WIDTH, sortable: true },
   { key: 'hostnames', label: '主机名', width: 112 },
@@ -312,12 +315,18 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   useEffect(() => {
     try {
       const raw = localStorage.getItem(COLUMN_VIEW_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw);
+      const savedView = raw ?? localStorage.getItem(LEGACY_COLUMN_VIEW_KEY);
+      if (savedView) {
+        const saved = JSON.parse(savedView);
         if (Array.isArray(saved.order) && saved.order.length > 0) {
           const keys = ALL_COLUMNS.map((column) => column.key);
-          const order = saved.order.filter((key: string) => keys.includes(key));
-          setColumnOrder([...new Set<string>([...order, ...keys])]);
+          const order = [...new Set<string>([...saved.order.filter((key: string) => keys.includes(key)), ...keys])];
+          if (!raw) {
+            const detailedIndex = order.indexOf('detailedLocation');
+            order.splice(detailedIndex, 1);
+            order.splice(order.indexOf('location') + 1, 0, 'detailedLocation');
+          }
+          setColumnOrder(order);
         }
         if (Array.isArray(saved.hidden)) setHiddenColumns(saved.hidden.filter((k: string) => ALL_COLUMNS.some((c) => c.key === k)));
         if (saved.widths && typeof saved.widths === 'object') {
@@ -499,6 +508,8 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
       }
       case 'location':
         return <Typography variant="body2" noWrap title={asset.location}>{asset.location || '—'}</Typography>;
+      case 'detailedLocation':
+        return <Typography variant="body2" noWrap title={asset.detailedLocation}>{asset.detailedLocation || '—'}</Typography>;
       case 'remark':
         return asset.remark ? (
           <Tooltip title={asset.remark}>
@@ -689,6 +700,13 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                 <MenuItem key={loc} value={loc}>{loc}</MenuItem>
               ))}
             </TextField>
+            <TextField
+              size="small"
+              label="详细位置"
+              value={filter.detailedLocation}
+              onChange={(e) => { setFilter((prev) => ({ ...prev, detailedLocation: e.target.value })); setPage(0); }}
+              sx={{ width: 150 }}
+            />
             <Button
               size="small"
               onClick={() => { setFilter({ ...defaultFilter }); setPage(0); }}
@@ -708,7 +726,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
           </Box>
         ) : (
           <>
-            <TableContainer sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+            <TableContainer sx={{ flex: 1, minHeight: 0, overflow: 'auto', scrollPaddingRight: `${ACTION_COLUMN_WIDTH}px` }}>
               <Table
                 ref={tableRef}
                 stickyHeader
@@ -718,16 +736,32 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                   tableLayout: 'fixed',
                   width: '100%',
                   minWidth: tableWidth,
-                  '& thead th': { bgcolor: 'grey.100', borderBottom: '2px solid', borderColor: 'divider', py: 1.25, fontWeight: 700, fontSize: '0.8125rem' },
-                  '& tbody td': { py: 0.75, borderColor: 'divider' },
+                   '& thead th': { bgcolor: 'grey.100', borderBottom: '2px solid', borderColor: 'divider', py: 1.25, fontWeight: 700, fontSize: '0.8125rem' },
+                   '& tbody td': { py: 0.75, borderColor: 'divider' },
+                  '& .asset-actions': {
+                    position: 'sticky', right: 0, bgcolor: 'background.paper',
+                    boxShadow: (theme) => `inset 1px 0 ${theme.palette.divider}`,
+                  },
+                  '& thead th.asset-actions': { zIndex: 4, bgcolor: 'grey.100' },
+                  '& tbody td.asset-actions': { zIndex: 1 },
+                  '& tbody tr:nth-of-type(even):not(.Mui-selected):not(:hover) .asset-actions': { bgcolor: 'grey.50' },
+                  '& tbody tr:hover .asset-actions': { backgroundImage: (theme) => `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})` },
+                  '& tbody tr.Mui-selected .asset-actions': {
+                    backgroundImage: (theme) => {
+                      const tint = alpha(theme.palette.primary.main, theme.palette.action.selectedOpacity);
+                      return `linear-gradient(${tint}, ${tint})`;
+                    },
+                  },
                 }}
               >
                 <colgroup>
                   <col style={{ width: CHECKBOX_COLUMN_WIDTH }} />
-                  {visibleColumns.map((column) => (
-                     <col key={column.key} style={{ width: columnLayout[column.key] }} />
-                  ))}
-                  <col style={{ width: ACTION_COLUMN_WIDTH }} />
+                   {visibleColumns.map((column) => (
+                      <col key={column.key} style={{ width: columnLayout[column.key] }} />
+                   ))}
+                   {/* 空余空间由无宽度约束的一列吸收，避免拉宽用户设置的数据列。 */}
+                   <col />
+                   <col style={{ width: ACTION_COLUMN_WIDTH }} />
                 </colgroup>
                 <TableHead>
                   <TableRow>
@@ -800,7 +834,8 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                         </TableCell>
                       );
                     })}
-                    <TableCell scope="col" align="center">操作</TableCell>
+                     <TableCell aria-hidden="true" padding="none" />
+                     <TableCell className="asset-actions" scope="col" align="center">操作</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -831,7 +866,8 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                               {renderCellContent(col.key, asset)}
                             </TableCell>
                           ))}
-                          <TableCell align="center" sx={{ px: 1 }}>
+                           <TableCell aria-hidden="true" padding="none" />
+                           <TableCell className="asset-actions" align="center" sx={{ px: 1 }}>
                             <Box sx={{ display: 'inline-flex', gap: 0.25, alignItems: 'center' }}>
                               <Tooltip title={transferBlocked || (canDirectTransfer ? '直接转交' : '申请转交')}>
                                 <Box component="span" sx={{ display: 'inline-flex' }}>
@@ -878,9 +914,10 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                     })
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={visibleColumns.length + 2} align="center" sx={{ py: 6 }}>
-                        <Typography color="text.secondary">暂无资产数据</Typography>
-                      </TableCell>
+                       <TableCell colSpan={visibleColumns.length + 2} align="center" sx={{ py: 6 }}>
+                         <Typography color="text.secondary">暂无资产数据</Typography>
+                       </TableCell>
+                       <TableCell className="asset-actions" />
                     </TableRow>
                   )}
                 </TableBody>

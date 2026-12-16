@@ -31,6 +31,7 @@ export interface Asset {
   purchaseDate: string;
   status: string;
   location: string;
+  detailedLocation?: string;
   remark: string;
   wiredMacs?: string[];
   wirelessMacs?: string[];
@@ -107,6 +108,7 @@ export interface InventoryRecord {
   department: string;
   assetType: string;
   location: string;
+  detailedLocation: string;
   assetUser: string;
   status: InventoryStatus;
   remark: string;
@@ -116,7 +118,7 @@ export interface InventoryRecord {
 }
 
 /** 盘点任务 */
-export type InventoryScope = Record<'department' | 'assetType' | 'location', string[]>;
+export type InventoryScope = Record<'department' | 'assetType' | 'location' | 'detailedLocation', string[]>;
 
 export interface InventoryTask {
   id: string;
@@ -156,6 +158,7 @@ export interface AssetFormData {
   purchaseDate: string;
   status: string;
   location: string;
+  detailedLocation: string;
   remark: string;
   wiredMacs?: string[];
   wirelessMacs?: string[];
@@ -170,6 +173,7 @@ export interface FilterCondition {
   department: string;
   status: string;
   location: string;
+  detailedLocation: string;
   sortBy: string;
   sortOrder: 'asc' | 'desc';
 }
@@ -220,6 +224,7 @@ export const defaultFilter: FilterCondition = {
   department: '',
   status: '',
   location: '',
+  detailedLocation: '',
   sortBy: 'createdAt',
   sortOrder: 'desc',
 };

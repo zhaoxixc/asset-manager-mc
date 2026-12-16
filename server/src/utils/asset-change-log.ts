@@ -7,9 +7,9 @@ export function recordAssetChange(db: Database, assetCode: unknown, assetName: u
 }
 
 /** 在修改目录项之前记录受影响的资产。 */
-export function recordAffectedAssets(db: Database, field: 'department' | 'type' | 'status' | 'location', oldValue: string,
+export function recordAffectedAssets(db: Database, field: 'department' | 'type' | 'status' | 'location' | 'detailed_location', oldValue: string,
   newValue: string, action: string, operator: string) {
-  const column = field === 'location' ? 'TRIM(location)' : field;
+  const column = field === 'location' || field === 'detailed_location' ? `TRIM(${field})` : field;
   const rows = db.all(`SELECT asset_code, name FROM assets WHERE ${column} = ?`, [oldValue]);
   const detail = `${oldValue} → ${newValue || '未设置'}`;
   rows.forEach((row) => recordAssetChange(db, row.asset_code, row.name, action, detail, operator));

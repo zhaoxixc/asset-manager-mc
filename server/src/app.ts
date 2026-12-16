@@ -80,6 +80,7 @@ export function createApp(db: Database): express.Application {
   app.use('/api/departments', createDepartmentRouter(db));
   app.use('/api/asset-types', createAssetTypeRouter(db));
   app.use('/api/asset-locations', createAssetLocationRouter(db));
+  app.use('/api/asset-detailed-locations', createAssetLocationRouter(db, 'detailed_location'));
   app.use('/api/asset-statuses', createAssetStatusRouter(db));
   app.use('/api/code-prefixes', createCodePrefixRouter(db));
   app.use('/api/system-info', createSystemInfoRouter(db));

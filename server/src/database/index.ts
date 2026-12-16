@@ -139,6 +139,9 @@ export class Database {
   private runMigrations(): void {
     const db = this.getDb();
     const migrations = [
+      { table: 'assets', column: 'detailed_location', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'asset_transfers', column: 'deleted_at', definition: 'TEXT' },
+      { table: 'transfer_notifications', column: 'deleted_at', definition: 'TEXT' },
       { table: 'users', column: 'email', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'users', column: 'auth_source', definition: "TEXT NOT NULL DEFAULT 'local'" },
       { table: 'users', column: 'ldap_out_of_scope', definition: 'INTEGER NOT NULL DEFAULT 0' },
@@ -158,6 +161,7 @@ export class Database {
       { table: 'asset_transfers', column: 'site_origin', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'inventory_records', column: 'asset_type', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'inventory_records', column: 'location', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_records', column: 'detailed_location', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'inventory_records', column: 'asset_user', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'ai_models', column: 'api_format', definition: "TEXT NOT NULL DEFAULT 'openai'" },
       { table: 'code_prefixes', column: 'suffix', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -237,6 +241,18 @@ export class Database {
             SELECT DISTINCT TRIM(location) AS name FROM assets WHERE TRIM(location) <> ''
           )`);
         this.run("INSERT INTO system_info (key, value) VALUES ('asset_locations_initialized', 'true')");
+      });
+    }
+    if (!this.get("SELECT 1 FROM system_info WHERE key = 'asset_detailed_locations_initialized'")) {
+      this.transaction(() => {
+        this.run(`INSERT OR IGNORE INTO asset_detailed_locations (id, name)
+          SELECT lower(hex(randomblob(16))), name FROM (
+            SELECT DISTINCT TRIM(detailed_location) AS name FROM assets WHERE TRIM(detailed_location) <> ''
+          )`);
+        this.run(`UPDATE inventory_records SET detailed_location = COALESCE(
+          (SELECT a.detailed_location FROM assets a WHERE a.id = inventory_records.asset_id), '')
+          WHERE detailed_location = ''`);
+        this.run("INSERT INTO system_info (key, value) VALUES ('asset_detailed_locations_initialized', 'true')");
       });
     }
   }

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Box, Card, CardContent, Typography, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, IconButton, Button, Dialog,
-  DialogTitle, DialogContent, DialogActions, TextField, Chip, Tooltip, Snackbar, Alert, CircularProgress,
+  DialogTitle, DialogContent, DialogActions, TextField, Chip, Tooltip, Snackbar, Alert, CircularProgress, Tabs, Tab,
 } from '@mui/material';
 import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material';
 import useAuthStore from '../store/useAuthStore';
@@ -15,10 +15,15 @@ interface AssetTypeManagerProps {
 }
 
 /** 资产类型和位置预设共用同一套管理交互 */
-const AssetCatalogManager: React.FC<{ kind: 'type' | 'location' }> = ({ kind }) => {
-  const isLocation = kind === 'location';
-  const label = isLocation ? '位置' : '类型';
-  const endpoint = isLocation ? '/asset-locations' : '/asset-types';
+const catalogs = {
+  type: { label: '类型', endpoint: '/asset-types' },
+  location: { label: '位置', endpoint: '/asset-locations' },
+  detailedLocation: { label: '详细位置', endpoint: '/asset-detailed-locations' },
+} as const;
+
+const AssetCatalogManager: React.FC<{ kind: keyof typeof catalogs }> = ({ kind }) => {
+  const isLocation = kind !== 'type';
+  const { label, endpoint } = catalogs[kind];
   const [types, setTypes] = useState<AssetTypeItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const { hasPermission } = useAuthStore();
@@ -68,7 +73,7 @@ const AssetCatalogManager: React.FC<{ kind: 'type' | 'location' }> = ({ kind }) 
     let msg = `确定要删除资产${label}「${name}」吗？`;
     if (assetCount > 0) {
       msg += isLocation
-        ? `该位置仍有 ${assetCount} 条资产；删除预设会保留这些资产的原位置。`
+        ? `该${label}仍有 ${assetCount} 条资产；删除预设会保留这些资产的原${label}。`
         : `该类型下有 ${assetCount} 条资产，删除后资产将失去类型归属。`;
     }
     if (window.confirm(msg)) {
@@ -116,6 +121,11 @@ const AssetCatalogManager: React.FC<{ kind: 'type' | 'location' }> = ({ kind }) 
           <Box>
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>资产{label}列表（共 {types.length} 个{label}）</Typography>
             <Typography variant="caption" color="text.secondary">修改序号后按回车或移出输入框，即可调整顺序。</Typography>
+            {kind === 'detailedLocation' && (
+              <Typography display="block" variant="caption" color="text.secondary">
+                可预设房间、工位或机柜等位置，新增或编辑资产时可直接选择。
+              </Typography>
+            )}
           </Box>
           <Tooltip title={!canCreate ? '您没有操作权限' : ''}>
             <span><Button variant="contained" size="small" startIcon={<AddIcon />} onClick={handleAdd} disabled={!canCreate} sx={{ textTransform: 'none' }}>新增{label}</Button></span>
@@ -172,7 +182,7 @@ const AssetCatalogManager: React.FC<{ kind: 'type' | 'location' }> = ({ kind }) 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 600 }}>{editingTypeId ? '编辑' : '新增'}资产{label}</DialogTitle>
         <DialogContent>
-          <TextField fullWidth label={`${label}名称`} value={typeName} onChange={(e) => { setTypeName(e.target.value); setTypeError(''); }} error={!!typeError} helperText={typeError || (isLocation && editingTypeId ? '修改名称会同步更新使用此位置的资产。' : '')} size="small" sx={{ mt: 1 }} />
+          <TextField fullWidth label={`${label}名称`} value={typeName} onChange={(e) => { setTypeName(e.target.value); setTypeError(''); }} error={!!typeError} helperText={typeError || (isLocation && editingTypeId ? `修改名称会同步更新使用此${label}的资产。` : '')} size="small" sx={{ mt: 1 }} />
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
           <Button onClick={() => setDialogOpen(false)} sx={{ textTransform: 'none' }}>取消</Button>
@@ -187,5 +197,16 @@ const AssetCatalogManager: React.FC<{ kind: 'type' | 'location' }> = ({ kind }) 
 };
 
 const AssetTypeManager: React.FC<AssetTypeManagerProps> = () => <AssetCatalogManager kind="type" />;
-export const AssetLocationManager: React.FC<AssetTypeManagerProps> = () => <AssetCatalogManager kind="location" />;
+export const AssetLocationManager: React.FC<AssetTypeManagerProps> = () => {
+  const [kind, setKind] = useState<'location' | 'detailedLocation'>('location');
+  return (
+    <Box>
+      <Tabs value={kind} onChange={(_, value) => setKind(value)} aria-label="资产位置预设" sx={{ mb: 2 }}>
+        <Tab value="location" label="存放位置" />
+        <Tab value="detailedLocation" label="详细位置" />
+      </Tabs>
+      <AssetCatalogManager key={kind} kind={kind} />
+    </Box>
+  );
+};
 export default AssetTypeManager;

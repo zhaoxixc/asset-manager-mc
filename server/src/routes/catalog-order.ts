@@ -10,6 +10,7 @@ const catalogs = {
   asset_statuses: ['资产状态', 'asset-statuses'],
   asset_types: ['资产类型', 'asset-types'],
   asset_locations: ['资产位置', 'asset-locations'],
+  asset_detailed_locations: ['资产详细位置', 'asset-detailed-locations'],
   departments: ['部门', 'departments'],
 } as const;
 
