@@ -63,6 +63,13 @@ npm run dev
 docker build -t asset-manager:6.09_ai .
 ```
 
+也可从阿里云镜像仓库拉取发布镜像，再加上启动脚本使用的本地标签：
+
+```bash
+image=registry.cn-hangzhou.aliyuncs.com/wuxidocker/asset-manager:6.09_ai
+docker pull "$image" && docker tag "$image" asset-manager:6.09_ai
+```
+
 离线交付可导出压缩包及 SHA-256 校验文件：
 
 ```bash
@@ -93,6 +100,8 @@ CONTAINER_ENGINE=podman ENV_FILE=/opt/asset-manager/.env ./start_v6.09_ai.sh
 ```
 
 脚本默认使用容器名 `asset-manager-v6.09_ai`、外部端口 `8092`、数据目录 `/opt/asset-manager/data`、环境文件 `/opt/asset-manager/.env`。可分别通过 `CONTAINER_NAME`、`PORT`、`DATA_DIR` 和 `ENV_FILE` 覆盖。
+
+发布时用版本对应的容器名和正式镜像标签创建容器。对于本版本，默认使用 `asset-manager-v6.09_ai` 和 `asset-manager:6.09_ai`。给镜像补打标签不会改变现有容器显示的镜像标签；核对运行版本时，应以容器实际使用的镜像 ID 为准。
 
 访问 `https://<服务器域名或 IP>:8092`。容器默认启用 HTTPS，首次启动可生成自签证书，证书和数据库都保存在挂载的数据目录。生产环境可沿用现有的受信任 HTTPS 配置。
 
