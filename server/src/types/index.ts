@@ -25,6 +25,8 @@ export interface AssetRow {
   status: string;
   location: string;
   detailed_location: string;
+  bmc_mac: string;
+  bmc_macs: string | null;
   remark: string;
   created_at: string;
   updated_at: string;

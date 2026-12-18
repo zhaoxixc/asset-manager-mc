@@ -23,6 +23,7 @@ import api from '../services/api';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import dayjs from 'dayjs';
+import { normalizeMacAddress } from '../../server/src/utils/asset-values';
 
 /** Tab面板组件 */
 interface TabPanelProps {
@@ -52,14 +53,20 @@ const HEADER_MAP: Record<string, keyof AssetFormData> = {
   '详细位置': 'detailedLocation',
   '有线MAC': 'wiredMacs',
   '无线MAC': 'wirelessMacs',
+  'BMC MAC': 'bmcMacs',
   '主机名': 'hostnames',
   '备注': 'remark',
 };
 
 /** 多值字段（;或逗号/空格分隔 → 数组） */
-const ARRAY_FIELDS: (keyof AssetFormData)[] = ['wiredMacs', 'wirelessMacs', 'hostnames'];
+const ARRAY_FIELDS: (keyof AssetFormData)[] = ['wiredMacs', 'wirelessMacs', 'bmcMacs', 'hostnames'];
 const parseArrayField = (value: string): string[] =>
   String(value).split(/[;；,,\s]+/).map((s) => s.trim()).filter(Boolean);
+const parseMacField = (value: string): string[] =>
+  value.split(/[;；,，\r\n]+/).flatMap((part) => {
+    const address = part.trim();
+    return normalizeMacAddress(address) ? [address] : address.split(/\s+/).filter(Boolean);
+  });
 
 interface ImportExportProps {
   open: boolean;
@@ -70,7 +77,7 @@ interface ImportExportProps {
 const DEFAULT_FORM_DATA: AssetFormData = {
   assetCode: '', name: '', type: '', model: '', department: '', user: '', ownerUsername: '',
   purchaseDate: '', status: '在用', location: '', detailedLocation: '', remark: '',
-  wiredMacs: [], wirelessMacs: [], hostnames: [],
+  wiredMacs: [], wirelessMacs: [], bmcMacs: [], hostnames: [],
 };
 
 /** 导入导出组件 */
@@ -131,14 +138,15 @@ const ImportExport: React.FC<ImportExportProps> = ({ open, onClose }) => {
       '资产编号': a.assetCode, '资产名称': a.name, '资产类型': a.type, '资产型号': a.model,
       '使用部门': a.department, '使用人': a.user, '归属用户': a.ownerUsername || '',
       '购入日期': a.purchaseDate, '资产状态': a.status, '存放位置': a.location, '详细位置': a.detailedLocation ?? '',
-      '有线MAC': (a.wiredMacs || []).join(';'), '无线MAC': (a.wirelessMacs || []).join(';'), '主机名': (a.hostnames || []).join(';'),
+      '有线MAC': (a.wiredMacs || []).join(';'), '无线MAC': (a.wirelessMacs || []).join(';'), 'BMC MAC': (a.bmcMacs || []).join(';'),
+      '主机名': (a.hostnames || []).join(';'),
       '备注': a.remark,
       '创建时间': a.createdAt || '', '更新时间': a.updatedAt || '',
     }));
     const ws = XLSX.utils.json_to_sheet(exportData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '资产数据');
-    ws['!cols'] = [{ wch: 18 }, { wch: 20 }, { wch: 10 }, { wch: 18 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 8 }, { wch: 16 }, { wch: 24 }, { wch: 26 }, { wch: 26 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 18 }];
+    ws['!cols'] = [{ wch: 18 }, { wch: 20 }, { wch: 10 }, { wch: 18 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 8 }, { wch: 16 }, { wch: 24 }, { wch: 26 }, { wch: 26 }, { wch: 20 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 18 }];
     const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     saveAs(blob, `资产数据_${dayjs().format('YYYYMMDDHHmmss')}.xlsx`);
@@ -148,11 +156,11 @@ const ImportExport: React.FC<ImportExportProps> = ({ open, onClose }) => {
   /** 导出为CSV */
   const handleExportCSV = () => {
     logExport('csv');
-    const headers = ['资产编号', '资产名称', '资产类型', '资产型号', '使用部门', '使用人', '归属用户', '购入日期', '资产状态', '存放位置', '详细位置', '有线MAC', '无线MAC', '主机名', '备注', '创建时间', '更新时间'];
+    const headers = ['资产编号', '资产名称', '资产类型', '资产型号', '使用部门', '使用人', '归属用户', '购入日期', '资产状态', '存放位置', '详细位置', '有线MAC', '无线MAC', 'BMC MAC', '主机名', '备注', '创建时间', '更新时间'];
     const rows = allAssets.map((a) => [
       a.assetCode, a.name, a.type, a.model, a.department, a.user, a.ownerUsername || '',
       a.purchaseDate, a.status, a.location, a.detailedLocation ?? '',
-      (a.wiredMacs || []).join(';'), (a.wirelessMacs || []).join(';'), (a.hostnames || []).join(';'),
+      (a.wiredMacs || []).join(';'), (a.wirelessMacs || []).join(';'), (a.bmcMacs || []).join(';'), (a.hostnames || []).join(';'),
       a.remark, a.createdAt || '', a.updatedAt || '',
     ]);
     const escapeCsvField = (value: string): string => `"${value.replace(/"/g, '""')}"`;
@@ -172,7 +180,7 @@ const ImportExport: React.FC<ImportExportProps> = ({ open, onClose }) => {
     reader.onload = async (evt) => {
       try {
         const data = evt.target?.result;
-        const workbook = XLSX.read(data, { type: 'binary' });
+        const workbook = XLSX.read(data, { type: 'binary', raw: file.name.toLowerCase().endsWith('.csv') });
         const sheetName = workbook.SheetNames[0];
         const sheet = workbook.Sheets[sheetName];
         const jsonData = XLSX.utils.sheet_to_json<Record<string, string>>(sheet);
@@ -186,7 +194,7 @@ const ImportExport: React.FC<ImportExportProps> = ({ open, onClose }) => {
           const formData: AssetFormData = {
             assetCode: '', name: '', type: '', model: '', department: '', user: '', ownerUsername: '',
             purchaseDate: dayjs().format('YYYY-MM-DD'), status: '在用', location: '', detailedLocation: '', remark: '',
-            wiredMacs: [], wirelessMacs: [], hostnames: [],
+            wiredMacs: [], wirelessMacs: [], bmcMacs: [], hostnames: [],
           };
           Object.entries(HEADER_MAP).forEach(([header, field]) => {
             const value = row[header];
@@ -198,7 +206,8 @@ const ImportExport: React.FC<ImportExportProps> = ({ open, onClose }) => {
               const statusNames = assetStatuses.map((s) => s.name);
               formData.status = statusNames.includes(value) ? value : (statusNames.length > 0 ? statusNames[0] : '在用');
             } else if (ARRAY_FIELDS.includes(field)) {
-              (formData as unknown as Record<string, string[]>)[field] = parseArrayField(String(value || ''));
+              (formData as unknown as Record<string, string[]>)[field] =
+                (field === 'hostnames' ? parseArrayField : parseMacField)(String(value ?? ''));
             } else {
               (formData as unknown as Record<string, string>)[field] = String(value || '');
             }
@@ -248,7 +257,7 @@ const ImportExport: React.FC<ImportExportProps> = ({ open, onClose }) => {
             {canImport ? (
               <>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                  从 Excel 或 CSV 文件导入资产数据。文件表头应包含：资产编号、资产名称、资产类型、资产型号、使用部门、归属用户、购入日期、资产状态、存放位置、有线MAC、无线MAC、主机名、备注。可添加「详细位置」列；MAC/主机名多个值用分号分隔。"归属用户"留空时将按使用人姓名自动匹配登录账号。
+                  从 Excel 或 CSV 文件导入资产数据。文件表头应包含：资产编号、资产名称、资产类型、资产型号、使用部门、归属用户、购入日期、资产状态、存放位置、有线MAC、无线MAC、主机名、备注。可添加「详细位置」和「BMC MAC」列；MAC 地址或主机名有多个值时，用分号分隔。「归属用户」留空时将按使用人姓名自动匹配登录账号。
                 </Typography>
                 <Alert severity="info" sx={{ mb: 2 }}>
                   资产类型可选值：{assetTypes.map((t) => t.name).join('、')}；资产状态可选值：{assetStatuses.map((s) => s.name).join('、')}

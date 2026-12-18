@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS assets (
   remark TEXT NOT NULL DEFAULT '',
   wired_macs TEXT NOT NULL DEFAULT '[]',
   wireless_macs TEXT NOT NULL DEFAULT '[]',
+  -- 保留首个地址供旧版读取；bmc_macs 为 NULL 时表示尚未转换的单地址记录。
+  bmc_mac TEXT NOT NULL DEFAULT '',
+  bmc_macs TEXT,
   hostnames TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))

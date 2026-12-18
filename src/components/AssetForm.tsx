@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -19,12 +19,14 @@ import {
   Alert,
   createFilterOptions,
 } from '@mui/material';
-import { Add as AddIcon, Close as CloseIcon } from '@mui/icons-material';
+import { Add as AddIcon } from '@mui/icons-material';
+import { alpha } from '@mui/material/styles';
 import useAssetStore from '../store/useAssetStore';
 import useAuthStore from '../store/useAuthStore';
 import { Asset, AssetFormData, AssetTypeItem, AssetStatusItem, CodePrefixItem } from '../types';
 import api from '../services/api';
 import dayjs from 'dayjs';
+import { macFieldLabels, macFormatError, normalizeMacAddress } from '../../server/src/utils/asset-values';
 
 interface AssetFormProps {
   open: boolean;
@@ -38,49 +40,63 @@ const filterUsers = createFilterOptions<UserOption>({
   stringify: ({ displayName, username, cnName, realName }) => [displayName, username, cnName, realName].join(' '),
 });
 
-const MultiValueField: React.FC<{
+const networkFields = [
+  { key: 'wiredMacs', label: macFieldLabels.wiredMacs, placeholder: '输入有线 MAC 地址后回车添加' },
+  { key: 'wirelessMacs', label: macFieldLabels.wirelessMacs, placeholder: '输入无线 MAC 地址后回车添加' },
+  { key: 'bmcMacs', label: macFieldLabels.bmcMacs, placeholder: '例如 00:11:22:AA:BB:CC，回车添加' },
+  { key: 'hostnames', label: '主机名', placeholder: '输入主机名后回车添加' },
+] as const;
+type NetworkField = typeof networkFields[number]['key'];
+const emptyNetworkDrafts: Record<NetworkField, string> = { wiredMacs: '', wirelessMacs: '', bmcMacs: '', hostnames: '' };
+
+const FormSectionTitle = ({ children }: { children: React.ReactNode }) => (
+  <Grid item xs={12}>
+    <Typography component="h3" variant="subtitle2" sx={{
+      px: 1.5, py: 0.75, fontWeight: 700, color: 'primary.main', borderRadius: 1,
+      bgcolor: (theme) => alpha(theme.palette.primary.main, 0.09),
+    }}>{children}</Typography>
+  </Grid>
+);
+
+const MultiValueField = ({
+  label, placeholder, values, inputValue, onInputChange, onAdd, onRemove, error, inputRef,
+}: {
   label: string;
   placeholder: string;
   values: string[];
-  onChange: (values: string[]) => void;
-}> = ({ label, placeholder, values, onChange }) => {
-  const [inputValue, setInputValue] = useState('');
-
-  const handleAdd = () => {
-    const trimmed = inputValue.trim();
-    if (trimmed && !values.includes(trimmed)) {
-      onChange([...values, trimmed]);
-      setInputValue('');
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleAdd();
-    }
-  };
-
-  const handleDelete = (index: number) => {
-    onChange(values.filter((_, i) => i !== index));
-  };
-
+  inputValue: string;
+  onInputChange: (value: string) => void;
+  onAdd: () => void;
+  onRemove: (index: number) => void;
+  error?: string;
+  inputRef?: React.Ref<HTMLInputElement>;
+}) => {
   return (
     <Box>
       <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block' }}>
         {label}
       </Typography>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 0.5 }}>
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', mb: 0.5 }}>
         <TextField
           size="small"
           placeholder={placeholder}
           value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onBlur={handleAdd}
-          sx={{ flex: 1 }}
+          onChange={(e) => onInputChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              onAdd();
+            }
+          }}
+          onBlur={onAdd}
+          error={!!error}
+          helperText={error}
+          inputRef={inputRef}
+          inputProps={{ 'aria-label': label, spellCheck: false }}
+          sx={{ flex: 1, minWidth: 0 }}
         />
-        <IconButton size="small" onClick={handleAdd} disabled={!inputValue.trim()} color="primary">
+        <IconButton size="small" aria-label={`添加${label}`} onMouseDown={(e) => e.preventDefault()}
+          onClick={onAdd} disabled={!inputValue.trim()} color="primary" sx={{ mt: 0.5 }}>
           <AddIcon fontSize="small" />
         </IconButton>
       </Box>
@@ -90,7 +106,7 @@ const MultiValueField: React.FC<{
             key={i}
             label={v}
             size="small"
-            onDelete={() => handleDelete(i)}
+            onDelete={() => onRemove(i)}
             sx={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
           />
         ))}
@@ -127,12 +143,15 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
     remark: '',
     wiredMacs: [],
     wirelessMacs: [],
+    bmcMacs: [],
     hostnames: [],
   });
 
   const [errors, setErrors] = useState<Partial<Record<keyof AssetFormData, string>>>({});
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState('');
+  const networkInputs = useRef<Partial<Record<NetworkField, HTMLInputElement | null>>>({});
+  const [networkDrafts, setNetworkDrafts] = useState(emptyNetworkDrafts);
   const [ownerEdited, setOwnerEdited] = useState(false);
   const [nameOnly, setNameOnly] = useState(false);
   const superAdmin = useAuthStore((state) => state.currentUser?.role === 'super_admin');
@@ -187,6 +206,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         remark: editingAsset.remark,
         wiredMacs: Array.isArray(editingAsset.wiredMacs) ? editingAsset.wiredMacs : [],
         wirelessMacs: Array.isArray(editingAsset.wirelessMacs) ? editingAsset.wirelessMacs : [],
+        bmcMacs: editingAsset.bmcMacs ?? [],
         hostnames: Array.isArray(editingAsset.hostnames) ? editingAsset.hostnames : [],
       });
       setAutoGenerateCode(false);
@@ -206,11 +226,13 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         remark: '',
         wiredMacs: [],
         wirelessMacs: [],
+        bmcMacs: [],
         hostnames: [],
       });
       setAutoGenerateCode(true);
     }
     setErrors({});
+    setNetworkDrafts(emptyNetworkDrafts);
     setSubmitError('');
     setOwnerEdited(false);
     setNameOnly(false);
@@ -238,20 +260,46 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
     }
   };
 
-  const validate = (): boolean => {
+  const addNetworkValue = (key: NetworkField) => {
+    const draft = networkDrafts[key].trim();
+    if (!draft) return;
+    const value = key === 'hostnames' ? draft : normalizeMacAddress(draft);
+    if (key !== 'hostnames' && value === null) {
+      setErrors((prev) => ({ ...prev, [key]: macFormatError(key) }));
+      return;
+    }
+    if (!value) return;
+    setFormData((prev) => ({ ...prev, [key]: [...new Set([...(prev[key] ?? []), value])] }));
+    setNetworkDrafts((prev) => ({ ...prev, [key]: '' }));
+  };
+
+  const validate = (drafts: ReadonlyArray<readonly [NetworkField, string | null]>): boolean => {
     const newErrors: Partial<Record<keyof AssetFormData, string>> = {};
     if (!autoGenerateCode && !formData.assetCode.trim()) newErrors.assetCode = '资产编号不能为空';
     if (!formData.name.trim()) newErrors.name = '资产名称不能为空';
     if (!formData.department) newErrors.department = '请选择使用部门';
+    for (const [key, draft] of drafts) {
+      if (key !== 'hostnames' && draft === null) newErrors[key] = macFormatError(key);
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = async () => {
-    if (submitting || !validate()) return;
+    if (submitting) return;
+    const drafts = networkFields.map(({ key }) =>
+      [key, key === 'hostnames' ? networkDrafts[key].trim() : normalizeMacAddress(networkDrafts[key])] as const);
+    if (!validate(drafts)) {
+      const invalid = drafts.find(([, draft]) => draft === null);
+      if (invalid) networkInputs.current[invalid[0]]?.focus();
+      return;
+    }
     setSubmitError('');
     setSubmitting(true);
     const submitData = { ...formData };
+    for (const [key, draft] of drafts) {
+      if (draft) submitData[key] = [...new Set([...(formData[key] ?? []), draft])];
+    }
     // 自动生成模式下，清空assetCode让后端生成
     if (autoGenerateCode && !editingAsset) {
       submitData.assetCode = '';
@@ -269,7 +317,13 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
       if (success) onClose();
     } catch (err) {
       const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      setSubmitError(message || '保存失败，请重试');
+      const macField = networkFields.find(({ key, label }) => key !== 'hostnames' && message?.startsWith(label));
+      if (macField && message) {
+        setErrors((prev) => ({ ...prev, [macField.key]: message }));
+        networkInputs.current[macField.key]?.focus();
+      } else {
+        setSubmitError(message || '保存失败，请重试');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -290,7 +344,8 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         {superAdmin && !!editingAsset?.transferPending && (formData.ownerUsername || matchedOwner) !== savedOwner && (
           <Alert severity="warning" sx={{ mb: 1 }}>修改归属账号后，这台资产现有的待审批转交申请将失效。</Alert>
         )}
-        <Grid container spacing={2.5} sx={{ mt: 0 }}>
+        <Grid container spacing={2}>
+          <FormSectionTitle>基本信息</FormSectionTitle>
           {!editingAsset && (
             <Grid item xs={12}>
               <FormControlLabel
@@ -319,19 +374,19 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
             <Grid item xs={12} sm={6}>
               <TextField
                 fullWidth
-                 label={codeLocked ? '资产编号（不可修改）' : '资产编号'}
-                 required={!codeLocked}
+                label={codeLocked ? '资产编号（不可修改）' : '资产编号'}
+                required={!codeLocked}
                 value={formData.assetCode}
                 onChange={(e) => handleChange('assetCode', e.target.value)}
                 error={!!errors.assetCode}
                 helperText={errors.assetCode}
                 size="small"
                 placeholder={editingAsset ? '' : '请输入资产编号'}
-                 disabled={codeLocked}
+                disabled={codeLocked}
               />
             </Grid>
           ) : null}
-          <Grid item xs={12} sm={6}>
+          <Grid item xs={12} sm={!editingAsset && autoGenerateCode ? 12 : 6}>
             <TextField
               fullWidth
               label="资产名称"
@@ -371,6 +426,32 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
             <TextField
               fullWidth
               select
+              label="资产状态"
+              value={formData.status}
+              onChange={(e) => handleChange('status', e.target.value)}
+              size="small"
+            >
+              {assetStatuses.map((s) => (
+                <MenuItem key={s.id} value={s.name}>{s.name}</MenuItem>
+              ))}
+            </TextField>
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <TextField
+              fullWidth
+              label="购入日期"
+              type="date"
+              value={formData.purchaseDate}
+              onChange={(e) => handleChange('purchaseDate', e.target.value)}
+              size="small"
+              InputLabelProps={{ shrink: true }}
+            />
+          </Grid>
+          <FormSectionTitle>归属与位置</FormSectionTitle>
+          <Grid item xs={12} sm={6}>
+            <TextField
+              fullWidth
+              select
               label="使用部门"
               required
               value={formData.department}
@@ -385,13 +466,13 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
             </TextField>
           </Grid>
           <Grid item xs={12} sm={6}>
-             <Autocomplete
-               freeSolo
-                 disabled={ownershipLocked}
-                 options={userOptions}
-                 filterOptions={filterUsers}
-               getOptionLabel={(option) => (typeof option === 'string' ? option : option.displayName)}
-               isOptionEqualToValue={(option, value) => option.username === value.username}
+            <Autocomplete
+              freeSolo
+              disabled={ownershipLocked}
+              options={userOptions}
+              filterOptions={filterUsers}
+              getOptionLabel={(option) => (typeof option === 'string' ? option : option.displayName)}
+              isOptionEqualToValue={(option, value) => option.username === value.username}
               value={formData.ownerUsername
                 ? (userOptions.find((o) => o.username === formData.ownerUsername) || { username: formData.ownerUsername, displayName: formData.user })
                 : (formData.user || null)}
@@ -405,11 +486,11 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
                   setFormData((prev) => ({ ...prev, user: newValue || '', ownerUsername: '' }));
                 }
               }}
-                onInputChange={(_e, newInput, reason) => {
-                  if (reason === 'input') {
-                    setOwnerEdited(true);
-                    setFormData((prev) => ({ ...prev, user: newInput, ownerUsername: '' }));
-                  }
+              onInputChange={(_e, newInput, reason) => {
+                if (reason === 'input') {
+                  setOwnerEdited(true);
+                  setFormData((prev) => ({ ...prev, user: newInput, ownerUsername: '' }));
+                }
               }}
               renderOption={(props, option) => (
                 <Box component="li" {...props} key={option.username}>
@@ -419,41 +500,16 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
                   </Box>
                 </Box>
               )}
-               renderInput={(params) => (
-                 <TextField
-                   {...params}
-                   fullWidth
-                   label="使用人"
-                   helperText={ownerHelp}
-                   size="small"
-                 />
-               )}
-             />
-          </Grid>
-          <Grid item xs={12} sm={6}>
-            <TextField
-              fullWidth
-              label="购入日期"
-              type="date"
-              value={formData.purchaseDate}
-              onChange={(e) => handleChange('purchaseDate', e.target.value)}
-              size="small"
-              InputLabelProps={{ shrink: true }}
+              renderInput={(params) => (
+                <TextField {...params} fullWidth label="使用人" helperText={ownerHelp} size="small" />
+              )}
             />
-          </Grid>
-          <Grid item xs={12} sm={6}>
-            <TextField
-              fullWidth
-              select
-              label="资产状态"
-              value={formData.status}
-              onChange={(e) => handleChange('status', e.target.value)}
-              size="small"
-            >
-              {assetStatuses.map((s) => (
-                <MenuItem key={s.id} value={s.name}>{s.name}</MenuItem>
-              ))}
-            </TextField>
+            {typedOwner && (
+              <FormControlLabel sx={{ ml: 0 }}
+                control={<Checkbox size="small" checked={nameOnly} onChange={(event) => setNameOnly(event.target.checked)} />}
+                label={<Typography variant="caption">仅登记姓名，不绑定账号</Typography>}
+              />
+            )}
           </Grid>
           <Grid item xs={12} sm={6}>
             <Autocomplete
@@ -464,6 +520,8 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
               noOptionsText={locationOptions.length ? '没有匹配的位置' : '请先在「资产位置」中添加预设'}
               renderInput={(params) => <TextField {...params} label="存放位置" />}
             />
+          </Grid>
+          <Grid item xs={12} sm={6}>
             <Autocomplete
               freeSolo
               forcePopupIcon
@@ -476,13 +534,35 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
                 if (reason === 'input' || reason === 'clear') handleChange('detailedLocation', value);
               }}
               renderInput={(params) => <TextField {...params} label="详细位置" placeholder="选择预设或直接填写" />}
-              sx={{ mt: 2 }}
             />
           </Grid>
+          <FormSectionTitle>网络信息（选填）</FormSectionTitle>
+          {networkFields.map(({ key, label, placeholder }) => (
+            <Grid item xs={12} sm={6} key={key}>
+              <MultiValueField
+                label={label}
+                placeholder={placeholder}
+                values={formData[key] ?? []}
+                inputValue={networkDrafts[key]}
+                inputRef={(input) => { networkInputs.current[key] = input; }}
+                error={errors[key]}
+                onInputChange={(value) => {
+                  setNetworkDrafts((prev) => ({ ...prev, [key]: value }));
+                  if (errors[key]) setErrors((prev) => ({ ...prev, [key]: undefined }));
+                }}
+                onAdd={() => addNetworkValue(key)}
+                onRemove={(index) => {
+                  setFormData((prev) => ({ ...prev, [key]: (prev[key] ?? []).filter((_, i) => i !== index) }));
+                }}
+              />
+            </Grid>
+          ))}
+          <FormSectionTitle>备注</FormSectionTitle>
           <Grid item xs={12}>
             <TextField
               fullWidth
-              label="备注"
+              placeholder="填写备注（选填）"
+              inputProps={{ 'aria-label': '备注' }}
               multiline
               rows={2}
               value={formData.remark}
@@ -490,39 +570,9 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
               size="small"
             />
           </Grid>
-          <Grid item xs={12} sm={4}>
-            <MultiValueField
-              label="有线MAC地址"
-              placeholder="输入MAC地址后回车添加"
-              values={formData.wiredMacs || []}
-              onChange={(v) => setFormData((prev) => ({ ...prev, wiredMacs: v }))}
-            />
-          </Grid>
-          <Grid item xs={12} sm={4}>
-            <MultiValueField
-              label="无线MAC地址"
-              placeholder="输入MAC地址后回车添加"
-              values={formData.wirelessMacs || []}
-              onChange={(v) => setFormData((prev) => ({ ...prev, wirelessMacs: v }))}
-            />
-          </Grid>
-          <Grid item xs={12} sm={4}>
-            <MultiValueField
-              label="主机名"
-              placeholder="输入主机名后回车添加"
-              values={formData.hostnames || []}
-              onChange={(v) => setFormData((prev) => ({ ...prev, hostnames: v }))}
-            />
-          </Grid>
         </Grid>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2, flexWrap: 'wrap' }}>
-        {typedOwner && (
-          <FormControlLabel sx={{ mr: 'auto', ml: 0 }}
-            control={<Checkbox size="small" checked={nameOnly} onChange={(event) => setNameOnly(event.target.checked)} />}
-            label={<Typography variant="caption">仅登记姓名，不绑定账号</Typography>}
-          />
-        )}
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>取消</Button>
         <Button variant="contained" onClick={handleSubmit} sx={{ textTransform: 'none' }} disabled={submitting}>
           {submitting ? <CircularProgress size={20} /> : null}

@@ -6,7 +6,7 @@ import { AuditLogService } from './audit-log.service.js';
 import { CodePrefixService } from './code-prefix.service.js';
 import { recordAssetChange } from '../utils/asset-change-log.js';
 import { AssetTransferService, type TransferActor } from './asset-transfer.service.js';
-import { parseAssetValues } from '../utils/asset-values.js';
+import { macFieldLabels, macFormatError, normalizeMacAddress, parseAssetValues, type MacField } from '../utils/asset-values.js';
 import dayjs from 'dayjs';
 
 function stringifyArray(val: unknown): string {
@@ -24,6 +24,8 @@ const ASSET_SORT_FIELDS = new Map<string, string>([
   ['department', 'department'], ['status', 'status'], ['location', 'location'],
   ['detailedLocation', 'detailed_location'],
   ['user', '"user"'], ['wiredMacs', 'wired_macs'], ['wirelessMacs', 'wireless_macs'],
+  ['bmcMac', 'bmc_mac'],
+  ['bmcMacs', 'bmc_mac'],
 ]);
 
 function assetOrderBy(sortBy?: string, sortOrder?: string): string {
@@ -37,10 +39,14 @@ function toAssetResponse(row: Record<string, unknown>, includeRemark = true): As
   const asset = toCamelCase(row) as AssetRow & {
     wiredMacs?: unknown;
     wirelessMacs?: unknown;
+    bmcMac: string;
+    bmcMacs: string[];
     hostnames?: unknown;
   };
   asset.wiredMacs = parseAssetValues(asset.wiredMacs);
   asset.wirelessMacs = parseAssetValues(asset.wirelessMacs);
+  asset.bmcMacs = parseAssetValues(row.bmc_macs ?? row.bmc_mac);
+  asset.bmcMac = asset.bmcMacs[0] ?? '';
   asset.hostnames = parseAssetValues(asset.hostnames);
   if (!includeRemark) asset.remark = '';
   return asset;
@@ -55,7 +61,7 @@ function assetFilter(params: AssetQuery) {
   const conditions: string[] = [];
   const values: unknown[] = [];
   if (params.keyword) {
-    const fields = ['name', 'asset_code', '"user"', 'detailed_location', 'wired_macs', 'wireless_macs', 'hostnames'];
+    const fields = ['name', 'asset_code', '"user"', 'detailed_location', 'wired_macs', 'wireless_macs', 'bmc_mac', 'bmc_macs', 'hostnames'];
     if (params.includeRemark !== false) fields.push('remark');
     conditions.push(`(${fields.map((field) => `${field} LIKE ?`).join(' OR ')})`);
     values.push(...fields.map(() => `%${params.keyword}%`));
@@ -96,6 +102,38 @@ export class AssetUpdateError extends Error {
   constructor(readonly status: 400 | 403 | 409, message: string) { super(message); }
 }
 
+function validateMacList(input: unknown, field: MacField, current: string[] = []): string[] {
+  if (!Array.isArray(input)) throw new AssetUpdateError(400, `${macFieldLabels[field]}必须是地址列表`);
+  // 不改动的旧地址列表可以保留；新增或修改列表时校验每条地址。
+  if (input.length === current.length && input.every((value, index) => value === current[index])) return current;
+  const addresses = new Set<string>();
+  for (const entry of input) {
+    const address = typeof entry === 'string' ? normalizeMacAddress(entry) : null;
+    if (address === null) throw new AssetUpdateError(400, macFormatError(field));
+    if (address) addresses.add(address);
+  }
+  return [...addresses];
+}
+
+function submittedMacs(value: unknown, field: 'wiredMacs' | 'wirelessMacs', saved?: unknown): string {
+  const current = parseAssetValues(saved);
+  if (value == null) return JSON.stringify(current);
+  let input: unknown = value;
+  if (typeof value === 'string') {
+    input = [value];
+    if (value.trimStart().startsWith('[')) {
+      try { input = JSON.parse(value); } catch { /* 后续按地址格式报错 */ }
+    }
+  }
+  return JSON.stringify(validateMacList(input, field, current));
+}
+
+function submittedBmcMacs(data: Record<string, unknown>, current: string[] = []): string[] {
+  if (data.bmcMacs === undefined && data.bmcMac === undefined) return current;
+  const input = data.bmcMacs === undefined ? [data.bmcMac ?? '', ...current.slice(1)] : data.bmcMacs;
+  return validateMacList(input, 'bmcMacs', current);
+}
+
 export class AssetService {
   private db: Database;
   private auditLogService: AuditLogService;
@@ -126,7 +164,7 @@ export class AssetService {
 
   getScanDetails(id: string) {
     const row = this.db.get(`SELECT asset_code, name, type, model, department, "user", purchase_date,
-      status, location, detailed_location, wired_macs, wireless_macs, hostnames, created_at, updated_at FROM assets WHERE id = ?`, [id]);
+      status, location, detailed_location, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at FROM assets WHERE id = ?`, [id]);
     return row ? toAssetResponse(row) : null;
   }
 
@@ -157,6 +195,9 @@ export class AssetService {
   }
 
   create(data: Record<string, unknown>, userId: string, username: string, ip: string): AssetRow {
+    const wiredMacs = submittedMacs(data.wiredMacs, 'wiredMacs');
+    const wirelessMacs = submittedMacs(data.wirelessMacs, 'wirelessMacs');
+    const bmcMacs = submittedBmcMacs(data);
     // 资产编号：如果提供了则使用，否则根据前缀自动生成
     let assetCode = String(data.assetCode || '').trim();
     if (!assetCode) {
@@ -172,8 +213,6 @@ export class AssetService {
     }
     const id = uuidv4();
     const now = getNow();
-    const wiredMacs = stringifyArray(data.wiredMacs);
-    const wirelessMacs = stringifyArray(data.wirelessMacs);
     const hostnames = stringifyArray(data.hostnames);
     const matched = data.matchOwnerByName === true && !data.ownerUsername && typeof data.user === 'string'
       ? this.matchTypedOwner(data.user) : undefined;
@@ -181,8 +220,11 @@ export class AssetService {
     const owner = matched?.ownerUsername ?? (data.ownerUsername || '');
     this.db.transaction(() => {
       this.db.run(
-        `INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, hostnames, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, assetCode, data.name || '', data.type || '其他', data.model || '', data.department || '', user, owner, data.purchaseDate || '', data.status || '在用', data.location || '', String(data.detailedLocation ?? '').trim(), data.remark || '', wiredMacs, wirelessMacs, hostnames, now, now]
+        `INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, assetCode, data.name || '', data.type || '其他', data.model || '', data.department || '', user, owner,
+          data.purchaseDate || '', data.status || '在用', data.location || '', String(data.detailedLocation ?? '').trim(),
+          data.remark || '', wiredMacs, wirelessMacs, bmcMacs[0] ?? '', JSON.stringify(bmcMacs), hostnames, now, now]
       );
       recordAssetChange(this.db, assetCode, data.name, '新增', `新增资产：${data.name}`, username);
       this.auditLogService.create({ userId, username, action: '新增资产', resource: 'assets',
@@ -223,13 +265,20 @@ export class AssetService {
       throw new AssetUpdateError(400, '所选归属账号不存在或未启用，请重新选择');
     }
     const now = getNow();
-    const wiredMacs = stringifyArray(data.wiredMacs ?? existing.wired_macs);
-    const wirelessMacs = stringifyArray(data.wirelessMacs ?? existing.wireless_macs);
+    const wiredMacs = submittedMacs(data.wiredMacs, 'wiredMacs', existing.wired_macs);
+    const wirelessMacs = submittedMacs(data.wirelessMacs, 'wirelessMacs', existing.wireless_macs);
+    const bmcMacs = submittedBmcMacs(data, parseAssetValues(existing.bmc_macs ?? existing.bmc_mac));
     const hostnames = stringifyArray(data.hostnames ?? existing.hostnames);
     this.db.transaction(() => {
       this.db.run(
-        `UPDATE assets SET asset_code = ?, name = ?, type = ?, model = ?, department = ?, "user" = ?, owner_username = ?, purchase_date = ?, status = ?, location = ?, detailed_location = ?, remark = ?, wired_macs = ?, wireless_macs = ?, hostnames = ?, updated_at = ? WHERE id = ?`,
-        [assetCode, String(data.name ?? existing.name), String(data.type ?? existing.type), String(data.model ?? existing.model), String(data.department ?? existing.department), user, owner, String(data.purchaseDate ?? existing.purchase_date), String(data.status ?? existing.status), String(data.location ?? existing.location), String(data.detailedLocation ?? existing.detailed_location).trim(), String(data.remark ?? existing.remark), wiredMacs, wirelessMacs, hostnames, now, id]
+        `UPDATE assets SET asset_code = ?, name = ?, type = ?, model = ?, department = ?, "user" = ?, owner_username = ?,
+         purchase_date = ?, status = ?, location = ?, detailed_location = ?, remark = ?, wired_macs = ?, wireless_macs = ?,
+         bmc_mac = ?, bmc_macs = ?, hostnames = ?, updated_at = ? WHERE id = ?`,
+        [assetCode, String(data.name ?? existing.name), String(data.type ?? existing.type), String(data.model ?? existing.model),
+          String(data.department ?? existing.department), user, owner, String(data.purchaseDate ?? existing.purchase_date),
+          String(data.status ?? existing.status), String(data.location ?? existing.location),
+          String(data.detailedLocation ?? existing.detailed_location).trim(), String(data.remark ?? existing.remark),
+          wiredMacs, wirelessMacs, bmcMacs[0] ?? '', JSON.stringify(bmcMacs), hostnames, now, id]
       );
       if (owner !== currentOwner) new AssetTransferService(this.db).cancelPendingForOwnershipChange(actor, id);
       const updated = this.db.get('SELECT * FROM assets WHERE id = ?', [id])!;
@@ -237,13 +286,14 @@ export class AssetService {
         asset_code: '资产编号', name: '名称', type: '类型', model: '型号', department: '部门', user: '使用人',
         owner_username: '归属账号', purchase_date: '购入日期', status: '状态', location: '位置',
         detailed_location: '详细位置',
-        remark: '备注', wired_macs: '有线 MAC', wireless_macs: '无线 MAC', hostnames: '主机名',
+        remark: '备注', wired_macs: '有线 MAC', wireless_macs: '无线 MAC', bmc_macs: 'BMC MAC', hostnames: '主机名',
       };
-      const arrayFields = new Set(['wired_macs', 'wireless_macs', 'hostnames']);
+      const arrayFields = new Set(['wired_macs', 'wireless_macs', 'bmc_macs', 'hostnames']);
       const privateFields = new Set(['remark', ...arrayFields]);
       const changed = Object.entries(fields).flatMap(([key, label]) => {
-        if (arrayFields.has(key) ? stringifyArray(existing[key]) === stringifyArray(updated[key]) : existing[key] === updated[key]) return [];
-        return [privateFields.has(key) ? `${label}已更新` : `${label}：${existing[key] || '未设置'} → ${updated[key] || '未设置'}`];
+        const previous = key === 'bmc_macs' ? existing.bmc_macs ?? existing.bmc_mac : existing[key];
+        if (arrayFields.has(key) ? stringifyArray(previous) === stringifyArray(updated[key]) : previous === updated[key]) return [];
+        return [privateFields.has(key) ? `${label}已更新` : `${label}：${previous || '未设置'} → ${updated[key] || '未设置'}`];
       });
       const detail = changed.join('；');
       if (detail) {
@@ -287,6 +337,9 @@ export class AssetService {
         if (!data.type) { fail++; errors.push(`第${i + 1}行：资产类型不能为空`); continue; }
         if (!data.status) { fail++; errors.push(`第${i + 1}行：资产状态不能为空`); continue; }
         try {
+          const wiredMacs = submittedMacs(data.wiredMacs, 'wiredMacs');
+          const wirelessMacs = submittedMacs(data.wirelessMacs, 'wirelessMacs');
+          const bmcMacs = submittedBmcMacs(data);
           const id = uuidv4();
           // 导入时如果提供了assetCode则使用，否则自动生成
           let assetCode = String(data.assetCode || '').trim();
@@ -301,8 +354,6 @@ export class AssetService {
             }
           }
           const now = getNow();
-          const wiredMacs = stringifyArray(data.wiredMacs);
-          const wirelessMacs = stringifyArray(data.wirelessMacs);
           const hostnames = stringifyArray(data.hostnames);
           // 归属用户：优先使用导入数据提供的值，否则按使用人姓名自动匹配（cn_name → real_name → username）
           let ownerUsername = String(data.ownerUsername || '').trim();
@@ -314,8 +365,12 @@ export class AssetService {
             };
             ownerUsername = findUserBy('cn_name') || findUserBy('real_name') || findUserBy('username');
           }
-          this.db.run(`INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, hostnames, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [id, assetCode, String(data.name), String(data.type), String(data.model || ''), String(data.department || ''), String(data.user || ''), ownerUsername, String(data.purchaseDate || ''), String(data.status), String(data.location || ''), String(data.detailedLocation ?? '').trim(), String(data.remark || ''), wiredMacs, wirelessMacs, hostnames, now, now]);
+          this.db.run(`INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [id, assetCode, String(data.name), String(data.type), String(data.model || ''), String(data.department || ''),
+              String(data.user || ''), ownerUsername, String(data.purchaseDate || ''), String(data.status),
+              String(data.location || ''), String(data.detailedLocation ?? '').trim(), String(data.remark || ''),
+              wiredMacs, wirelessMacs, bmcMacs[0] ?? '', JSON.stringify(bmcMacs), hostnames, now, now]);
           recordAssetChange(this.db, assetCode, data.name, '导入', `导入资产：${data.name}`, username);
           success++;
         } catch (err) { fail++; errors.push(`第${i + 1}行：导入失败 - ${(err as Error).message}`); }

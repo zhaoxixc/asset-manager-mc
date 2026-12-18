@@ -168,6 +168,8 @@ export class Database {
       { table: 'code_prefixes', column: 'number_width', definition: 'INTEGER NOT NULL DEFAULT 4' },
       { table: 'assets', column: 'wired_macs', definition: "TEXT NOT NULL DEFAULT '[]'" },
       { table: 'assets', column: 'wireless_macs', definition: "TEXT NOT NULL DEFAULT '[]'" },
+      { table: 'assets', column: 'bmc_mac', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'assets', column: 'bmc_macs', definition: 'TEXT' },
       { table: 'assets', column: 'hostnames', definition: "TEXT NOT NULL DEFAULT '[]'" },
     ];
     for (const m of migrations) {

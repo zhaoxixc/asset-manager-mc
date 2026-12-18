@@ -62,7 +62,7 @@ const CHECKBOX_COLUMN_WIDTH = 42;
 const ACTION_COLUMN_WIDTH = 228;
 const COLUMN_VIEW_KEY = 'asset-table-view-v3';
 const LEGACY_COLUMN_VIEW_KEY = 'asset-table-view-v2';
-const MAC_COLUMN_KEYS = new Set(['wiredMacs', 'wirelessMacs']);
+const MAC_COLUMN_KEYS = new Set(['wiredMacs', 'wirelessMacs', 'bmcMac']);
 const CELL_PADDING = 12;
 const widthForCharacters = (count: number, characterWidth = 14) => count * characterWidth + CELL_PADDING * 2;
 const ASSET_CODE_WIDTH = widthForCharacters('MC-BJMC2104001'.length, 8);
@@ -86,6 +86,7 @@ const ALL_COLUMNS: ColumnDef[] = [
   { key: 'detailedLocation', label: '详细位置', width: widthForCharacters(10), sortable: true },
   { key: 'wiredMacs', label: '有线 MAC', width: MAC_WIDTH, sortable: true },
   { key: 'wirelessMacs', label: '无线 MAC', width: MAC_WIDTH, sortable: true },
+  { key: 'bmcMac', label: 'BMC MAC', width: MAC_WIDTH, sortable: true },
   { key: 'hostnames', label: '主机名', width: 112 },
   { key: 'remark', label: '备注', width: 140 },
 ];
@@ -326,6 +327,10 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
             order.splice(detailedIndex, 1);
             order.splice(order.indexOf('location') + 1, 0, 'detailedLocation');
           }
+          if (!saved.order.includes('bmcMac')) {
+            order.splice(order.indexOf('bmcMac'), 1);
+            order.splice(order.indexOf('wirelessMacs') + 1, 0, 'bmcMac');
+          }
           setColumnOrder(order);
         }
         if (Array.isArray(saved.hidden)) setHiddenColumns(saved.hidden.filter((k: string) => ALL_COLUMNS.some((c) => c.key === k)));
@@ -520,6 +525,8 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         return renderMacAddresses(asset.wiredMacs, '有线 MAC');
       case 'wirelessMacs':
         return renderMacAddresses(asset.wirelessMacs, '无线 MAC');
+      case 'bmcMac':
+        return renderMacAddresses(asset.bmcMacs, 'BMC MAC');
       case 'hostnames':
         return Array.isArray(asset.hostnames) && asset.hostnames.length > 0
           ? asset.hostnames.map((h: string, i: number) => (

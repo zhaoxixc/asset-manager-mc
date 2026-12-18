@@ -105,6 +105,7 @@ export function AssetDetailsContent({ asset, showRemark = true, loadStatusColors
         {asset.detailedLocation !== undefined && <DetailItem label="详细位置" value={asset.detailedLocation} />}
         <MacAddresses label="有线 MAC" addresses={asset.wiredMacs} />
         <MacAddresses label="无线 MAC" addresses={asset.wirelessMacs} />
+        <MacAddresses label="BMC MAC" addresses={asset.bmcMacs} />
         <DetailItem label="主机名" value={formatList(asset.hostnames)} span />
         {showRemark && <DetailItem label="备注" value={asset.remark || ''} span />}
         <DetailItem label="创建时间" value={asset.createdAt} />

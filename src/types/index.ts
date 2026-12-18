@@ -35,6 +35,7 @@ export interface Asset {
   remark: string;
   wiredMacs?: string[];
   wirelessMacs?: string[];
+  bmcMacs?: string[];
   hostnames?: string[];
   createdAt: string;
   updatedAt: string;
@@ -162,6 +163,7 @@ export interface AssetFormData {
   remark: string;
   wiredMacs?: string[];
   wirelessMacs?: string[];
+  bmcMacs: string[];
   hostnames?: string[];
 }
 

@@ -97,13 +97,9 @@ const useAssetStore = create<AssetState>()((set, get) => ({
 
   /** 新增资产 */
   addAsset: async (data: AssetFormData) => {
-    try {
-      await api.post('/assets', data);
-      await get().fetchAssets();
-      return true;
-    } catch {
-      return false;
-    }
+    await api.post('/assets', data);
+    await get().fetchAssets();
+    return true;
   },
 
   /** 更新资产 */
