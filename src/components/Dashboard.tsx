@@ -372,30 +372,37 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
                 资产类型分布
               </Typography>
               {stats.typeDistribution.length > 0 ? (
-                <ResponsiveContainer width="100%" height={280}>
-                  <PieChart>
-                    <Pie
-                      data={stats.typeDistribution}
-                      cx="50%"
-                      cy="50%"
-                      outerRadius={90}
-                      innerRadius={40}
-                      dataKey="value"
-                      label={renderPieLabel}
-                      labelLine={renderLabelLine}
-                      minAngle={5}
-                    >
-                      {stats.typeDistribution.map((_, index) => (
-                        <Cell
-                          key={`cell-${index}`}
-                          fill={PIE_COLORS[index % PIE_COLORS.length]}
-                        />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                    <Legend />
-                  </PieChart>
-                </ResponsiveContainer>
+                <Box role="group" aria-label="资产类型分布" sx={{
+                  height: 280,
+                  // Recharts 的扇形和父级 SVG 可聚焦，用真实路径的描边代替浏览器的矩形焦点框。
+                  '& .recharts-pie:focus, & .recharts-pie-sector:focus-within, & .recharts-sector:focus': { outline: 'none' },
+                  '& .recharts-pie:focus-visible .recharts-sector, & .recharts-pie-sector:focus-within .recharts-sector, & .recharts-pie-sector:hover .recharts-sector': {
+                    stroke: (theme) => theme.palette.text.primary, strokeWidth: 2.5, strokeLinejoin: 'round', vectorEffect: 'non-scaling-stroke',
+                  },
+                }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={stats.typeDistribution}
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={90}
+                        innerRadius={40}
+                        dataKey="value"
+                        label={renderPieLabel}
+                        labelLine={renderLabelLine}
+                        minAngle={5}
+                        isAnimationActive={false}
+                      >
+                        {stats.typeDistribution.map((_, index) => (
+                          <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </Box>
               ) : (
                 <Box sx={{ height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <Typography color="text.secondary">暂无数据</Typography>

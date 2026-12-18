@@ -8,6 +8,7 @@ import { auditRequest } from '../utils/audit-request.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { roleMiddleware } from '../middleware/role.js';
 import { success, error } from '../utils/response.js';
+import { AI_QUESTION_LIMIT, recentChatHistory } from '../utils/chat-history.js';
 
 export function createAiRouter(db: Database): Router {
   const router = Router();
@@ -119,10 +120,25 @@ export function createAiRouter(db: Database): Router {
 
   /** POST /api/ai/chat - AI 对话（仅管理员及以上） */
   router.post('/chat', roleMiddleware(['super_admin', 'admin']), async (req: Request, res: Response) => {
-    const message = String(req.body.message || '').trim();
-    const modelId = String(req.body.modelId || '');
+    const userId = req.user!.userId;
+    if (!db.get(`SELECT id FROM users WHERE id = ? AND role IN ('admin', 'super_admin')
+      AND status = 'active' AND ldap_out_of_scope = 0`, [userId])) {
+      res.status(403).json(error(40300, '账号未启用或没有使用 AI 助手的权限'));
+      return;
+    }
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId : '';
     if (!message) {
       res.status(400).json(error(40000, '问题内容不能为空'));
+      return;
+    }
+    if (message.length > AI_QUESTION_LIMIT) {
+      res.status(400).json(error(40000, `问题不能超过 ${AI_QUESTION_LIMIT} 个字符`));
+      return;
+    }
+    const history = recentChatHistory(req.body?.history ?? []);
+    if (!history) {
+      res.status(400).json(error(40000, '对话历史格式无效'));
       return;
     }
     const cfgRow = modelId
@@ -134,26 +150,68 @@ export function createAiRouter(db: Database): Router {
     }
     const cfg: AiModelConfig = { baseUrl: String(cfgRow.base_url), apiKey: String(cfgRow.api_key || ''), model: String(cfgRow.model), apiFormat: cfgRow.api_format === 'anthropic' ? 'anthropic' : 'openai' };
     const modelName = String(cfgRow.name);
-    const userId = req.user?.userId || '';
     const username = req.user?.username || '';
     const ip = req.clientIp || req.ip || req.socket.remoteAddress || 'unknown';
 
-    const logChat = (answer: string, status: string, errMsg = ''): void => {
+    const logChat = (answer: string, status: 'sent' | 'failed' | 'cancelled', errMsg = ''): void => {
       db.run(
         'INSERT INTO ai_chat_logs (id, user_id, username, question, answer, model, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [uuidv4(), userId, username, message, answer.slice(0, 4000), modelName, status, errMsg.slice(0, 500), dayjs().format('YYYY-MM-DD HH:mm:ss')]
       );
-      auditRequest(audit, req, '使用 AI 助手', 'ai', `${modelName}：${status === 'sent' ? '成功' : '失败'}`);
+      const result = { sent: '成功', failed: '失败', cancelled: '已停止' }[status];
+      auditRequest(audit, req, '使用 AI 助手', 'ai', `${modelName}：${result}`);
     };
 
+    const streaming = req.body?.stream === true;
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.on('close', cancel);
+    const sendEvent = (event: string, payload: object) => {
+      if (!res.destroyed && !res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+    let heartbeat: NodeJS.Timeout | undefined;
+    let streamAnswer = '';
+    const onDelta = (text: string) => {
+      streamAnswer = (streamAnswer + text).slice(0, 4000);
+      sendEvent('delta', { text });
+    };
+    if (streaming) {
+      res.set({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+      });
+      res.flushHeaders();
+      heartbeat = setInterval(() => {
+        if (!res.destroyed) res.write(': heartbeat\n\n');
+      }, 15_000).unref();
+    }
+
     try {
-      const answer = await aiService.chat(message, cfg);
-      logChat(answer, 'sent');
-      res.json(success({ answer, model: modelName }));
+      const answer = await aiService.chat(message, cfg, { history, signal: controller.signal, ...(streaming ? { onDelta } : {}) });
+      if (controller.signal.aborted) {
+        logChat(streamAnswer, 'cancelled');
+      } else if (streaming) {
+        if (!streamAnswer) onDelta(answer);
+        logChat(streamAnswer, 'sent');
+        sendEvent('done', { model: modelName });
+      } else {
+        logChat(answer, 'sent');
+        res.json(success({ answer, model: modelName }));
+      }
     } catch (err) {
-      const msg = (err as Error).message || '请求失败';
-      logChat(`ERROR: ${msg}`, 'failed', msg);
-      res.status(502).json(error(50200, `AI 请求失败：${msg}`));
+      if (controller.signal.aborted) {
+        logChat(streamAnswer, 'cancelled');
+      } else {
+        const msg = (err as Error).message || '请求失败';
+        logChat(streamAnswer || `ERROR: ${msg}`, 'failed', msg);
+        if (streaming) sendEvent('error', { message: `AI 请求失败：${msg}` });
+        else res.status(502).json(error(50200, `AI 请求失败：${msg}`));
+      }
+    } finally {
+      clearInterval(heartbeat);
+      res.off('close', cancel);
+      if (streaming && !res.destroyed && !res.writableEnded) res.end();
     }
   });
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import {
   Box,
   Drawer,
@@ -20,6 +20,7 @@ import {
   MenuItem,
   Chip,
   Badge,
+  CircularProgress,
 } from '@mui/material';
 import {
   Dashboard as DashboardIcon,
@@ -41,7 +42,6 @@ import {
   AssignmentIndOutlined as TransferIcon,
 } from '@mui/icons-material';
 import Dashboard from './Dashboard';
-import AIAssistant from './AIAssistant';
 import AssetTable from './AssetTable';
 import LinkedAssetPage from './LinkedAssetPage';
 import DeptManager from './DeptManager';
@@ -60,6 +60,8 @@ import useBrandingStore from '../store/useBrandingStore';
 import { APP_VERSION } from '../config/app';
 import api from '../services/api';
 import { roleLabels, Role } from '../types';
+
+const AIAssistant = lazy(() => import('./AIAssistant'));
 
 /** 侧边栏宽度 */
 const DRAWER_WIDTH = 240;
@@ -91,7 +93,6 @@ const navItems: NavItem[] = [
 /** 页面映射 */
 const pageComponents: Record<string, React.FC<{ globalSearch: string }>> = {
   dashboard: Dashboard,
-  ai: AIAssistant,
   assets: AssetTable,
   departments: DeptManager,
   'asset-types': AssetTypeManager,
@@ -185,6 +186,13 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
     if (currentPage === 'assets') {
       if (linkedAssetPath) return <LinkedAssetPage key={linkedAssetPath} path={linkedAssetPath} onBack={() => onPageChange('assets')} />;
       return <AssetTable globalSearch={globalSearch} jumpFilter={assetJump} />;
+    }
+    if (currentPage === 'ai') {
+      return (
+        <Suspense fallback={<Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress aria-label="正在加载 AI 助手" size={24} /></Box>}>
+          <AIAssistant key={currentUser?.id} globalSearch={globalSearch} />
+        </Suspense>
+      );
     }
     if (currentPage === 'transfers' || currentPage === 'transfer-messages') {
       return <TransferCenter key={`${currentPage}:${approvalId}`} messages={currentPage === 'transfer-messages'}
