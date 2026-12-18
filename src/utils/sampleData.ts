@@ -18,7 +18,7 @@ const createSampleAssets = (): Asset[] => {
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
   const deptNames = ['研发部', '市场部', '财务部', '人力资源部', '运维部', '行政部'];
 
-  const rawAssets: Omit<Asset, 'id' | 'assetCode' | 'createdAt' | 'updatedAt'>[] = [
+  const rawAssets: Omit<Asset, 'id' | 'assetCode' | 'serialNumber' | 'createdAt' | 'updatedAt'>[] = [
     { name: 'MacBook Pro 16寸', type: AssetType.IT_DEVICE, model: 'Apple M2 Max', department: '研发部', user: '张伟', purchaseDate: '2024-01-15', status: AssetStatus.IN_USE, location: 'A栋3层301', remark: '高级开发人员专用' },
     { name: 'ThinkPad X1 Carbon', type: AssetType.IT_DEVICE, model: 'Gen 11', department: '研发部', user: '李明', purchaseDate: '2024-02-20', status: AssetStatus.IN_USE, location: 'A栋3层302', remark: '' },
     { name: 'Dell U2723QE显示器', type: AssetType.IT_DEVICE, model: '27寸4K', department: '研发部', user: '张伟', purchaseDate: '2024-01-15', status: AssetStatus.IN_USE, location: 'A栋3层301', remark: '配套MacBook使用' },
@@ -43,6 +43,7 @@ const createSampleAssets = (): Asset[] => {
     ...item,
     id: generateId(),
     assetCode: `ZC-${baseDate}-${String(index + 1).padStart(4, '0')}`,
+    serialNumber: '',
     createdAt: now,
     updatedAt: now,
   }));

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { Asset, AssetFormData, FilterCondition, ChangeLog, defaultFilter } from '../types';
 import api from '../services/api';
+import { assetFilterParams } from '../services/asset-query';
 
 /** 资产Store状态 */
 interface AssetState {
@@ -63,17 +64,7 @@ const useAssetStore = create<AssetState>()((set, get) => ({
     const ps = pageSize ?? get().currentPageSize;
     set({ loading: true, error: null, currentFilter: f, currentPage: p, currentPageSize: ps });
     try {
-      const params: Record<string, unknown> = { page: p, pageSize: ps };
-      if (f.keyword) params.keyword = f.keyword;
-      if (f.user) params.user = f.user;
-      if (f.type) params.type = f.type;
-      if (f.department) params.department = f.department;
-      if (f.status) params.status = f.status;
-      if (f.location) params.location = f.location;
-      if (f.detailedLocation?.trim()) params.detailedLocation = f.detailedLocation.trim();
-      if (f.sortBy) params.sortBy = f.sortBy;
-      if (f.sortOrder) params.sortOrder = f.sortOrder;
-
+      const params = { ...assetFilterParams(f), page: p, pageSize: ps };
       const res = await api.get('/assets', { params });
       if (request !== latestListRequest) return;
       const data = res.data.data;

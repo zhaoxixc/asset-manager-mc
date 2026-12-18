@@ -202,7 +202,7 @@ export class AssetTransferService {
     return {
       direct,
       asset: {
-        id: asset.id, assetCode: asset.asset_code, name: asset.name,
+        id: asset.id, assetCode: asset.asset_code, name: asset.name, serialNumber: asset.serial_number,
         user: asset.user, linkedOwnerUsername: from.username,
         transferPending: !!this.pendingTransfer(assetId, direct),
       },

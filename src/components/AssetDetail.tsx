@@ -98,6 +98,7 @@ export function AssetDetailsContent({ asset, showRemark = true, loadStatusColors
       <Grid container spacing={2}>
         <DetailItem label="资产类型" value={asset.type} />
         <DetailItem label="资产型号" value={asset.model} />
+        <DetailItem label="SN号" value={asset.serialNumber} />
         <DetailItem label="使用部门" value={asset.department} />
         <DetailItem label="使用人" value={asset.user} />
         <DetailItem label="购入日期" value={asset.purchaseDate} />

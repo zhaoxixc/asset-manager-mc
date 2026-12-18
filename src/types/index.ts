@@ -22,6 +22,7 @@ export interface Asset {
   name: string;
   type: string;
   model: string;
+  serialNumber: string;
   department: string;
   user: string;
   /** 归属登录用户名（使用人下拉选中用户时写入，精确关联用） */
@@ -93,6 +94,8 @@ export interface LatestInventoryResult {
   checkedBy: string | null;
 }
 
+export type ScanInventoryDetails = LatestInventoryResult & { detailedLocation: string; serialNumber: string };
+
 export const latestInventoryStatusLabels: Record<InventoryStatus, string> = {
   [InventoryStatus.CHECKED]: '盘点完成',
   [InventoryStatus.UNCHECKED]: '未盘点',
@@ -106,6 +109,7 @@ export interface InventoryRecord {
   assetId: string;
   assetCode: string;
   assetName: string;
+  serialNumber: string;
   department: string;
   assetType: string;
   location: string;
@@ -150,6 +154,7 @@ export interface AssetFormData {
   name: string;
   type: string;
   model: string;
+  serialNumber: string;
   department: string;
   user: string;
   /** 归属登录用户名（从下拉列表选中时提交） */
@@ -176,6 +181,7 @@ export interface FilterCondition {
   status: string;
   location: string;
   detailedLocation: string;
+  detailedLocationExact?: boolean;
   sortBy: string;
   sortOrder: 'asc' | 'desc';
 }

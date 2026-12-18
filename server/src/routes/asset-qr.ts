@@ -52,7 +52,7 @@ export function createAssetQrRouter(db: Database) {
   });
 
   const scannedAsset = (token: string) => /^[A-Za-z0-9_-]{22}$/.test(token)
-    ? db.get(`SELECT a.id, a.asset_code, a."user", a.detailed_location FROM asset_qr_labels q JOIN assets a ON a.id = q.asset_id WHERE q.token = ?`, [token])
+    ? db.get(`SELECT a.id, a.asset_code, a."user", a.detailed_location, a.serial_number FROM asset_qr_labels q JOIN assets a ON a.id = q.asset_id WHERE q.token = ?`, [token])
     : undefined;
 
   router.get('/:token', (req, res) => {
@@ -74,13 +74,16 @@ export function createAssetQrRouter(db: Database) {
     res.json(success(asset));
   });
 
-  const protectedScan = (action: (asset: { id: string; code: string; detailedLocation: string }, actor: TransferActor, req: Request) => unknown) =>
+  const protectedScan = (action: (asset: { id: string; code: string; detailedLocation: string; serialNumber: string }, actor: TransferActor, req: Request) => unknown) =>
     (req: Request, res: Response, next: NextFunction) => {
       try {
         const actor = transfers.actor(req.user!.userId, req.clientIp || req.ip || 'unknown');
         const asset = scannedAsset(String(req.params.token));
         if (!asset) throw new TransferError(404, '资产扫码链接无效或资产已移除');
-        res.json(success(action({ id: String(asset.id), code: String(asset.asset_code), detailedLocation: String(asset.detailed_location) }, actor, req)));
+        res.json(success(action({
+          id: String(asset.id), code: String(asset.asset_code),
+          detailedLocation: String(asset.detailed_location), serialNumber: String(asset.serial_number),
+        }, actor, req)));
       } catch (err) {
         if (err instanceof TransferError) res.status(err.status).json(error(err.status * 100, err.message));
         else next(err);
@@ -98,9 +101,9 @@ export function createAssetQrRouter(db: Database) {
   const requireInventoryAdmin = (actor: TransferActor) => {
     if (actor.role !== 'super_admin') throw new TransferError(403, '仅超级管理员可以扫码盘点');
   };
-  router.get('/:token/inventory', authMiddleware, protectedScan(({ id, detailedLocation }, actor) => {
+  router.get('/:token/inventory', authMiddleware, protectedScan(({ id, detailedLocation, serialNumber }, actor) => {
     requireInventoryAdmin(actor);
-    return { ...inventory.latestResult(id), detailedLocation };
+    return { ...inventory.latestResult(id), detailedLocation, serialNumber };
   }));
   router.post('/:token/inventory', authMiddleware, protectedScan(({ id }, actor, req) => {
     requireInventoryAdmin(actor);

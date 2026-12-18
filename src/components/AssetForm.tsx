@@ -133,6 +133,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
     name: '',
     type: '',
     model: '',
+    serialNumber: '',
     department: '',
     user: '',
     ownerUsername: '',
@@ -196,6 +197,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         name: editingAsset.name,
         type: editingAsset.type,
         model: editingAsset.model,
+        serialNumber: editingAsset.serialNumber ?? '',
         department: editingAsset.department,
         user: editingAsset.user,
         ownerUsername: savedOwner,
@@ -216,6 +218,7 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
         name: '',
         type: '',
         model: '',
+        serialNumber: '',
         department: '',
         user: '',
         ownerUsername: '',
@@ -418,6 +421,16 @@ const AssetForm: React.FC<AssetFormProps> = ({ open, editingAsset, onClose }) =>
               label="资产型号"
               value={formData.model}
               onChange={(e) => handleChange('model', e.target.value)}
+              size="small"
+              placeholder="选填"
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <TextField
+              fullWidth
+              label="SN号"
+              value={formData.serialNumber}
+              onChange={(e) => handleChange('serialNumber', e.target.value)}
               size="small"
               placeholder="选填"
             />

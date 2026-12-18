@@ -10,6 +10,15 @@ import express from 'express';
 import { auditRequest } from '../utils/audit-request.js';
 import { httpOrigin } from '../utils/http-origin.js';
 
+function locationFilters(query: Request['query']) {
+  return {
+    location: typeof query.location === 'string' ? query.location : undefined,
+    locationExact: query.locationMatch === 'exact',
+    detailedLocation: typeof query.detailedLocation === 'string' ? query.detailedLocation.trim() : undefined,
+    detailedLocationExact: query.detailedLocationMatch === 'exact',
+  };
+}
+
 export function createAssetRouter(db: Database): Router {
   const router = Router();
   const auditLogService = new AuditLogService(db);
@@ -32,13 +41,11 @@ export function createAssetRouter(db: Database): Router {
     const type = req.query.type as string | undefined;
     const department = req.query.department as string | undefined;
     const status = req.query.status as string | undefined;
-    const location = req.query.location as string | undefined;
-    const detailedLocation = typeof req.query.detailedLocation === 'string' ? req.query.detailedLocation.trim() : undefined;
     const sortBy = req.query.sortBy as string | undefined;
     const sortOrder = req.query.sortOrder as string | undefined;
 
     const result = assetService.list({
-      page, pageSize, keyword, user, type, department, status, location, detailedLocation, sortBy, sortOrder, includeRemark: canReadRemark(req),
+      page, pageSize, keyword, user, type, department, status, ...locationFilters(req.query), sortBy, sortOrder, includeRemark: canReadRemark(req),
     });
 
     res.json(paginate(result.items, result.total, page, pageSize));
@@ -51,11 +58,9 @@ export function createAssetRouter(db: Database): Router {
     const type = req.query.type as string | undefined;
     const department = req.query.department as string | undefined;
     const status = req.query.status as string | undefined;
-    const location = req.query.location as string | undefined;
-    const detailedLocation = typeof req.query.detailedLocation === 'string' ? req.query.detailedLocation.trim() : undefined;
     const sortBy = req.query.sortBy as string | undefined;
     const sortOrder = req.query.sortOrder as string | undefined;
-    const items = assetService.listAll({ keyword, user, type, department, status, location, detailedLocation, sortBy, sortOrder, includeRemark: canReadRemark(req) });
+    const items = assetService.listAll({ keyword, user, type, department, status, ...locationFilters(req.query), sortBy, sortOrder, includeRemark: canReadRemark(req) });
     auditRequest(auditLogService, req, '读取资产导出数据', 'assets', `返回 ${items.length} 条资产`);
     res.json(success(items));
   });

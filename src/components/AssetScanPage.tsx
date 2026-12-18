@@ -4,7 +4,7 @@ import { Alert, Box, Button, Card, CardContent, CircularProgress, Stack, Typogra
 import { ArrowBack, FactCheckOutlined, OpenInNew, PersonOutline, QrCode2, SwapHoriz, VisibilityOutlined } from '@mui/icons-material';
 import api from '../services/api';
 import useAuthStore from '../store/useAuthStore';
-import { latestInventoryStatusLabels, type LatestInventoryResult } from '../types';
+import { latestInventoryStatusLabels, type ScanInventoryDetails } from '../types';
 import { AssetDetailsContent, type AssetDetailsData } from './AssetDetail';
 import AssetTransferDialog, { type TransferFormAsset } from './AssetTransferDialog';
 import Login from './Login';
@@ -31,7 +31,7 @@ export default function AssetScanPage({ token }: { token: string }) {
   const [actionError, setActionError] = useState<{ message: string; canSwitch: boolean } | null>(null);
   const [details, setDetails] = useState<AssetDetailsData | null>(null);
   const [transferResult, setTransfer] = useState<{ userId: string; form: TransferForm } | null>(null);
-  const [inventoryResult, setInventoryResult] = useState<{ userId: string; result: LatestInventoryResult & { detailedLocation?: string } } | null>(null);
+  const [inventoryResult, setInventoryResult] = useState<{ userId: string; result: ScanInventoryDetails } | null>(null);
   const [notice, setNotice] = useState('');
   const [switching, setSwitching] = useState(false);
   const path = `/asset-qr/${encodeURIComponent(token)}`;

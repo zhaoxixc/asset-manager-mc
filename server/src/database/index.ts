@@ -140,6 +140,7 @@ export class Database {
     const db = this.getDb();
     const migrations = [
       { table: 'assets', column: 'detailed_location', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'assets', column: 'serial_number', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'asset_transfers', column: 'deleted_at', definition: 'TEXT' },
       { table: 'transfer_notifications', column: 'deleted_at', definition: 'TEXT' },
       { table: 'users', column: 'email', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -162,6 +163,7 @@ export class Database {
       { table: 'inventory_records', column: 'asset_type', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'inventory_records', column: 'location', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'inventory_records', column: 'detailed_location', definition: "TEXT NOT NULL DEFAULT ''" },
+      { table: 'inventory_records', column: 'serial_number', definition: 'TEXT' },
       { table: 'inventory_records', column: 'asset_user', definition: "TEXT NOT NULL DEFAULT ''" },
       { table: 'ai_models', column: 'api_format', definition: "TEXT NOT NULL DEFAULT 'openai'" },
       { table: 'code_prefixes', column: 'suffix', definition: "TEXT NOT NULL DEFAULT ''" },

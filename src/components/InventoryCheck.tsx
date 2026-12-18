@@ -179,6 +179,7 @@ const InventoryCheck: React.FC<InventoryCheckProps> = () => {
                 <TableHead>
                   <TableRow>
                     <TableCell sx={{ fontWeight: 600 }}>资产编号</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>SN号</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>资产名称</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>资产类型</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>部门</TableCell>
@@ -196,7 +197,8 @@ const InventoryCheck: React.FC<InventoryCheckProps> = () => {
                     const sMap = inventoryStatusMap[record.status] || inventoryStatusMap['未盘点'];
                     return (
                       <TableRow key={record.id} hover>
-                        <TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{record.assetCode}</Typography></TableCell>
+                         <TableCell><Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{record.assetCode}</Typography></TableCell>
+                        <TableCell sx={{ overflowWrap: 'anywhere', minWidth: 105 }}>{record.serialNumber || '—'}</TableCell>
                         <TableCell>{record.assetName}</TableCell>
                         <TableCell>{record.assetType || '—'}</TableCell>
                         <TableCell>{record.department}</TableCell>

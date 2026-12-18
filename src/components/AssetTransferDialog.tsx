@@ -7,7 +7,7 @@ import api from '../services/api';
 import type { Asset } from '../types';
 
 type Recipient = { id: string; username: string; displayName: string };
-export type TransferFormAsset = Pick<Asset, 'id' | 'assetCode' | 'name' | 'user' | 'linkedOwnerUsername' | 'transferPending'>;
+export type TransferFormAsset = Pick<Asset, 'id' | 'assetCode' | 'name' | 'serialNumber' | 'user' | 'linkedOwnerUsername' | 'transferPending'>;
 
 export default function AssetTransferDialog({ asset, direct, onClose, onSubmitted }: {
   asset: TransferFormAsset; direct: boolean; onClose: () => void; onSubmitted: () => void;
@@ -48,6 +48,7 @@ export default function AssetTransferDialog({ asset, direct, onClose, onSubmitte
       <DialogTitle>{title}</DialogTitle>
       <DialogContent dividers>
         <Typography variant="subtitle2" sx={{ overflowWrap: 'anywhere' }}>{asset.name}（{asset.assetCode}）</Typography>
+        {asset.serialNumber && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>SN号：{asset.serialNumber}</Typography>}
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2, overflowWrap: 'anywhere' }}>当前使用人：{asset.user || asset.linkedOwnerUsername}</Typography>
         <Alert severity="info" sx={{ mb: 2 }}>
           {direct ? '确认后立即更新使用人，并通过站内消息和邮件通知双方。' : '提交后由超级管理员审批，批准前使用人保持不变。'}

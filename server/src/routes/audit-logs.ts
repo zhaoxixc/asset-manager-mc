@@ -16,12 +16,13 @@ export function createAuditLogRouter(db: Database): Router {
   router.post('/export', (req: Request, res: Response) => {
     const format = String(req.body.format || 'excel');
     const count = parseInt(String(req.body.count || '0'), 10) || 0;
+    const scope = req.body.scope === 'filtered' ? '（当前筛选结果）' : '';
     const userId = req.user?.userId || '';
     const username = req.user?.username || '';
     const ip = req.clientIp || req.ip || req.socket.remoteAddress || 'unknown';
     auditLogService.create({
       userId, username, action: '导出资产', resource: 'assets',
-      detail: `导出资产数据（${format === 'csv' ? 'CSV' : 'Excel'}），共 ${count} 条`,
+      detail: `导出资产数据（${format === 'csv' ? 'CSV' : 'Excel'}）${scope}，共 ${count} 条`,
       ip,
     });
     res.json(success(null, '已记录'));

@@ -15,6 +15,7 @@ import {
   Button,
   Chip,
   TextField,
+  Autocomplete,
   MenuItem,
   InputAdornment,
   Toolbar,
@@ -77,6 +78,7 @@ interface ColumnDef {
 
 const ALL_COLUMNS: ColumnDef[] = [
   { key: 'assetCode', label: '资产编号', width: ASSET_CODE_WIDTH, sortable: true },
+  { key: 'serialNumber', label: 'SN号', width: 150, sortable: true },
   { key: 'name', label: '资产名称', width: widthForCharacters(5), sortable: true },
   { key: 'type', label: '类型', width: widthForCharacters(6), sortable: true },
   { key: 'department', label: '部门', width: widthForCharacters(8), sortable: true },
@@ -117,6 +119,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
   const [assetStatuses, setAssetStatuses] = useState<AssetStatusItem[]>([]);
   const [assetTypes, setAssetTypes] = useState<{ id: string; name: string }[]>([]);
   const [allLocations, setAllLocations] = useState<string[]>([]);
+  const [allDetailedLocations, setAllDetailedLocations] = useState<string[]>([]);
 
   const [page, setPage] = useState<number>(0);
   const [rowsPerPage, setRowsPerPage] = useState<number>(20);
@@ -161,23 +164,25 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
     [fetchAssets],
   );
 
-  const fetchAllLocations = useCallback(async () => {
-    try {
-      const res = await api.get('/asset-locations/options');
-      setAllLocations(res.data.data || []);
-    } catch {
-      setAllLocations([]);
-    }
+  const fetchLocationOptions = useCallback(() => {
+    api.get('/asset-locations/options')
+      .then((res) => setAllLocations(res.data.data || []))
+      .catch(() => {});
+    api.get('/asset-detailed-locations/options')
+      .then((res) => setAllDetailedLocations(res.data.data || []))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
+    setSelected([]);
+    setPageJump('');
     const cleanup = debouncedFetch(filter, page, rowsPerPage);
     return cleanup;
   }, [filter, page, rowsPerPage, debouncedFetch]);
 
   useEffect(() => {
-    fetchAllLocations();
-  }, [fetchAllLocations]);
+    fetchLocationOptions();
+  }, [fetchLocationOptions]);
 
   useEffect(() => {
     api.get('/asset-types').then((res) => {
@@ -236,8 +241,6 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
       sortOrder: prev.sortBy === columnId && prev.sortOrder === 'asc' ? 'desc' : 'asc',
     }));
     setPage(0);
-    setPageJump('');
-    setSelected([]);
   };
 
   const handleSelectAll = () => {
@@ -294,7 +297,12 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
 
   const handleRefresh = () => {
     fetchAssets(filter, page + 1, rowsPerPage);
-    fetchAllLocations();
+    fetchLocationOptions();
+  };
+
+  const setDetailedLocationFilter = (value: string, exact = false) => {
+    setFilter((prev) => ({ ...prev, detailedLocation: value, detailedLocationExact: exact }));
+    setPage(0);
   };
 
   // 列视图配置状态：顺序 / 隐藏 / 宽度（按浏览器 localStorage 持久化）
@@ -330,6 +338,10 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
           if (!saved.order.includes('bmcMac')) {
             order.splice(order.indexOf('bmcMac'), 1);
             order.splice(order.indexOf('wirelessMacs') + 1, 0, 'bmcMac');
+          }
+          if (!saved.order.includes('serialNumber')) {
+            order.splice(order.indexOf('serialNumber'), 1);
+            order.splice(order.indexOf('assetCode') + 1, 0, 'serialNumber');
           }
           setColumnOrder(order);
         }
@@ -501,6 +513,8 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         );
       case 'name':
         return <Typography variant="body2" noWrap title={asset.name} sx={{ fontWeight: 600 }}>{asset.name}</Typography>;
+      case 'serialNumber':
+        return <Typography variant="body2" noWrap title={asset.serialNumber}>{asset.serialNumber || '—'}</Typography>;
       case 'type':
         return <Typography variant="body2" noWrap title={asset.type}>{asset.type || '—'}</Typography>;
       case 'department':
@@ -544,7 +558,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         <Toolbar sx={{ px: 2, gap: 1.5, flexWrap: 'wrap' }}>
           <TextField
             size="small"
-            placeholder="搜索名称、编号、使用人、MAC、主机名..."
+            placeholder="搜索名称、编号、SN号、使用人、MAC、主机名..."
             value={searchKeyword}
             onChange={(e) => {
               const kw = e.target.value;
@@ -583,6 +597,20 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
               size="small"
               onDelete={() => { setFilter((prev) => ({ ...prev, status: '' })); setPage(0); }}
               sx={{ bgcolor: '#fef3e2', color: '#ff6d00', fontWeight: 600 }}
+            />
+          )}
+          {!showFilter && filter.location && (
+            <Chip
+              label={`位置: ${filter.location}`}
+              size="small"
+              onDelete={() => { setFilter((prev) => ({ ...prev, location: '' })); setPage(0); }}
+            />
+          )}
+          {!showFilter && filter.detailedLocation.trim() && (
+            <Chip
+              label={`${filter.detailedLocationExact ? '详细位置' : '详细位置包含'}: ${filter.detailedLocation.trim()}`}
+              size="small"
+              onDelete={() => setDetailedLocationFilter('')}
             />
           )}
           <Button
@@ -707,16 +735,30 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
                 <MenuItem key={loc} value={loc}>{loc}</MenuItem>
               ))}
             </TextField>
-            <TextField
+            <Autocomplete
+              freeSolo
+              forcePopupIcon
+              openOnFocus
+              openText="打开详细位置选项"
+              closeText="关闭详细位置选项"
+              clearText="清除详细位置"
               size="small"
-              label="详细位置"
-              value={filter.detailedLocation}
-              onChange={(e) => { setFilter((prev) => ({ ...prev, detailedLocation: e.target.value })); setPage(0); }}
-              sx={{ width: 150 }}
+              options={allDetailedLocations}
+              value={filter.detailedLocationExact ? filter.detailedLocation : null}
+              inputValue={filter.detailedLocation}
+              onChange={(_, value, reason) => setDetailedLocationFilter(value ?? '', reason === 'selectOption')}
+              onInputChange={(_, value, reason) => {
+                if (reason === 'input' || reason === 'clear') setDetailedLocationFilter(value);
+              }}
+              renderInput={(params) => <TextField {...params} label="详细位置" placeholder="选择或输入关键词" />}
+              sx={{ width: 220, maxWidth: '100%' }}
             />
             <Button
               size="small"
-              onClick={() => { setFilter({ ...defaultFilter }); setPage(0); }}
+              onClick={() => {
+                setFilter(({ sortBy, sortOrder }) => ({ ...defaultFilter, sortBy, sortOrder }));
+                setPage(0);
+              }}
               sx={{ textTransform: 'none' }}
             >
               重置
@@ -1017,7 +1059,7 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
         onClose={() => {
           setFormOpen(false);
           setEditingAsset(null);
-          fetchAllLocations();
+          fetchLocationOptions();
         }}
       />
 
@@ -1033,7 +1075,11 @@ const AssetTable: React.FC<AssetTableProps> = ({ globalSearch, jumpFilter }) => 
 
       <ImportExport
         open={importExportOpen}
-        onClose={() => setImportExportOpen(false)}
+        filter={filter}
+        onClose={() => {
+          setImportExportOpen(false);
+          fetchLocationOptions();
+        }}
       />
 
       <Popover

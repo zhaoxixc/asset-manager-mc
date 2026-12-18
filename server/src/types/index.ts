@@ -19,6 +19,7 @@ export interface AssetRow {
   name: string;
   type: string;
   model: string;
+  serial_number: string;
   department: string;
   user: string;
   purchase_date: string;
@@ -67,6 +68,7 @@ export interface InventoryRecordRow {
   asset_id: string;
   asset_code: string;
   asset_name: string;
+  serial_number: string | null;
   department: string;
   asset_type: string;
   location: string;

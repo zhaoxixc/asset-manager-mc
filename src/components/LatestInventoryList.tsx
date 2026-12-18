@@ -10,11 +10,11 @@ import { InventoryStatus, latestInventoryStatusLabels, type LatestInventoryResul
 import { exportInventorySpreadsheet, type InventorySpreadsheetFormat } from '../utils/exportInventorySpreadsheet';
 
 type InventoryRow = LatestInventoryResult & {
-  assetId: string; assetCode: string; assetName: string; assetType: string;
+  assetId: string; assetCode: string; assetName: string; assetType: string; serialNumber: string;
   department: string; location: string; detailedLocation: string; assetUser: string;
 };
 
-const headers = ['资产编号', '资产名称', '资产类型', '部门', '位置', '详细位置', '使用人', '盘点状态', '最近盘点时间', '盘点人'];
+const headers = ['资产编号', 'SN号', '资产名称', '资产类型', '部门', '位置', '详细位置', '使用人', '盘点状态', '最近盘点时间', '盘点人'];
 const formats = [{ format: 'xlsx', label: 'Excel' }, { format: 'csv', label: 'CSV' }] as const;
 
 export default function LatestInventoryList() {
@@ -65,7 +65,7 @@ export default function LatestInventoryList() {
     try {
       const { data } = await api.get('/inventory/latest/export', { params: { keyword, status, format } });
       const rows = (data.data as InventoryRow[]).map((item) => [
-        item.assetCode, item.assetName, item.assetType, item.department, item.location, item.detailedLocation,
+        item.assetCode, item.serialNumber, item.assetName, item.assetType, item.department, item.location, item.detailedLocation,
         item.assetUser, latestInventoryStatusLabels[item.status], item.checkedAt?.split('.')[0] ?? '', item.checkedBy ?? '',
       ]);
       exportInventorySpreadsheet(format, '长期盘点清单', headers, rows);
@@ -100,7 +100,7 @@ export default function LatestInventoryList() {
           setKeyword(searchInput.trim());
           setRefresh((previous) => previous + 1);
         }} sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
-          <TextField size="small" placeholder="搜索编号、名称、使用人或详细位置" value={searchInput}
+          <TextField size="small" placeholder="搜索编号、SN号、名称、使用人或详细位置" value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
             inputProps={{ 'aria-label': '搜索长期盘点清单', maxLength: 200 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
@@ -135,7 +135,8 @@ export default function LatestInventoryList() {
                 <TableBody>
                   {items.map((item) => (
                     <TableRow key={item.assetId} hover>
-                      <TableCell sx={{ fontFamily: 'monospace' }}>{item.assetCode}</TableCell>
+                       <TableCell sx={{ fontFamily: 'monospace' }}>{item.assetCode}</TableCell>
+                      <TableCell sx={{ overflowWrap: 'anywhere', minWidth: 105 }}>{item.serialNumber || '—'}</TableCell>
                       <TableCell>{item.assetName}</TableCell>
                       <TableCell>{item.assetType || '—'}</TableCell>
                       <TableCell>{item.department || '—'}</TableCell>

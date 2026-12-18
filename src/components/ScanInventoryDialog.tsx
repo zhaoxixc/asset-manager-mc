@@ -4,7 +4,7 @@ import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
   Radio, RadioGroup, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
-import { InventoryStatus, latestInventoryStatusLabels, type LatestInventoryResult } from '../types';
+import { InventoryStatus, latestInventoryStatusLabels, type LatestInventoryResult, type ScanInventoryDetails } from '../types';
 import api from '../services/api';
 
 type Result = InventoryStatus.CHECKED | InventoryStatus.ABNORMAL;
@@ -12,7 +12,7 @@ type Result = InventoryStatus.CHECKED | InventoryStatus.ABNORMAL;
 export default function ScanInventoryDialog({ path, assetCode, current, onClose, onSaved }: {
   path: string;
   assetCode: string;
-  current: LatestInventoryResult & { detailedLocation?: string };
+  current: ScanInventoryDetails;
   onClose: () => void;
   onSaved: (result: LatestInventoryResult) => void;
 }) {
@@ -40,6 +40,7 @@ export default function ScanInventoryDialog({ path, assetCode, current, onClose,
       <DialogTitle>扫码盘点</DialogTitle>
       <DialogContent dividers>
         <Typography sx={{ mb: 1, overflowWrap: 'anywhere' }}>资产编号：{assetCode}</Typography>
+        <Typography variant="body2" sx={{ mb: 1, overflowWrap: 'anywhere' }}>SN号：{current.serialNumber || '—'}</Typography>
         <Typography variant="body2" sx={{ mb: 1, overflowWrap: 'anywhere' }}>详细位置：{current.detailedLocation || '—'}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           当前状态：{latestInventoryStatusLabels[current.status]}{current.checkedAt ? ` · ${current.checkedAt.split('.')[0]}` : ''}

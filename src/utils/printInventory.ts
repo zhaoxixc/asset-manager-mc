@@ -19,6 +19,7 @@ export interface InventoryPrintColumn {
 export const inventoryPrintColumns: InventoryPrintColumn[] = [
   { key: 'number', label: '序号', width: 5, defaultMode: 'fill', value: (_, index) => String(index + 1) },
   { key: 'assetCode', label: '资产编号', width: 13, defaultMode: 'fill', value: (r) => r.asset?.assetCode ?? r.assetCode },
+  { key: 'serialNumber', label: 'SN号', width: 14, defaultMode: 'fill', value: (r) => r.serialNumber },
   { key: 'name', label: '资产名称', width: 12, defaultMode: 'fill', value: (r) => r.asset?.name ?? r.assetName },
   { key: 'type', label: '资产类型', width: 10, defaultMode: 'fill', value: (r) => r.asset?.type ?? r.assetType },
   { key: 'department', label: '部门', width: 12, defaultMode: 'fill', value: (r) => r.asset?.department ?? r.department },
@@ -65,7 +66,7 @@ export function inventoryDocument(task: PrintableInventoryTask, selected: Select
 }
 
 export const inventoryPage = { width: 297, height: 210, margin: 8 };
-export const inventoryCodeColumns = ['assetCode', 'wiredMacs', 'wirelessMacs'];
+export const inventoryCodeColumns = ['assetCode', 'serialNumber', 'wiredMacs', 'wirelessMacs'];
 
 export async function printInventoryList(printWindow: Window, task: PrintableInventoryTask, columns: SelectedPrintColumn[]) {
   if (printWindow.closed) return;

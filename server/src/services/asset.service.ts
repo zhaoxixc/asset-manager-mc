@@ -21,6 +21,7 @@ const ASSET_SORT_FIELDS = new Map<string, string>([
   ['created_at', 'created_at'], ['updated_at', 'updated_at'],
   ['asset_code', 'asset_code'], ['purchase_date', 'purchase_date'],
   ['name', 'name'], ['type', 'type'],
+  ['serialNumber', 'serial_number'],
   ['department', 'department'], ['status', 'status'], ['location', 'location'],
   ['detailedLocation', 'detailed_location'],
   ['user', '"user"'], ['wiredMacs', 'wired_macs'], ['wirelessMacs', 'wireless_macs'],
@@ -54,14 +55,15 @@ function toAssetResponse(row: Record<string, unknown>, includeRemark = true): As
 
 type AssetQuery = {
   keyword?: string; user?: string; type?: string; department?: string;
-  status?: string; location?: string; detailedLocation?: string; sortBy?: string; sortOrder?: string; includeRemark?: boolean;
+  status?: string; location?: string; locationExact?: boolean; detailedLocation?: string; detailedLocationExact?: boolean;
+  sortBy?: string; sortOrder?: string; includeRemark?: boolean;
 };
 
 function assetFilter(params: AssetQuery) {
   const conditions: string[] = [];
   const values: unknown[] = [];
   if (params.keyword) {
-    const fields = ['name', 'asset_code', '"user"', 'detailed_location', 'wired_macs', 'wireless_macs', 'bmc_mac', 'bmc_macs', 'hostnames'];
+    const fields = ['name', 'asset_code', 'serial_number', '"user"', 'detailed_location', 'wired_macs', 'wireless_macs', 'bmc_mac', 'bmc_macs', 'hostnames'];
     if (params.includeRemark !== false) fields.push('remark');
     conditions.push(`(${fields.map((field) => `${field} LIKE ?`).join(' OR ')})`);
     values.push(...fields.map(() => `%${params.keyword}%`));
@@ -70,9 +72,12 @@ function assetFilter(params: AssetQuery) {
   if (params.type) { conditions.push('type = ?'); values.push(params.type); }
   if (params.department) { conditions.push('department = ?'); values.push(params.department); }
   if (params.status) { conditions.push('status = ?'); values.push(params.status); }
-  if (params.location) { conditions.push('location LIKE ?'); values.push(`%${params.location}%`); }
+  if (params.location) {
+    conditions.push(params.locationExact ? 'TRIM(location) = ?' : 'location LIKE ?');
+    values.push(params.locationExact ? params.location.trim() : `%${params.location}%`);
+  }
   if (params.detailedLocation) {
-    conditions.push('INSTR(LOWER(detailed_location), LOWER(?)) > 0');
+    conditions.push(params.detailedLocationExact ? 'TRIM(detailed_location) = ?' : 'INSTR(LOWER(detailed_location), LOWER(?)) > 0');
     values.push(params.detailedLocation);
   }
   return { whereClause: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', values };
@@ -100,6 +105,12 @@ function enrichOwnerUsername(db: Database, rows: Record<string, unknown>[]): voi
 
 export class AssetUpdateError extends Error {
   constructor(readonly status: 400 | 403 | 409, message: string) { super(message); }
+}
+
+function submittedSerialNumber(value: unknown, current = ''): string {
+  if (value == null) return current;
+  if (typeof value !== 'string') throw new AssetUpdateError(400, 'SN号必须是文本');
+  return value.trim();
 }
 
 function validateMacList(input: unknown, field: MacField, current: string[] = []): string[] {
@@ -163,7 +174,7 @@ export class AssetService {
   }
 
   getScanDetails(id: string) {
-    const row = this.db.get(`SELECT asset_code, name, type, model, department, "user", purchase_date,
+    const row = this.db.get(`SELECT asset_code, name, type, model, serial_number, department, "user", purchase_date,
       status, location, detailed_location, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at FROM assets WHERE id = ?`, [id]);
     return row ? toAssetResponse(row) : null;
   }
@@ -195,6 +206,7 @@ export class AssetService {
   }
 
   create(data: Record<string, unknown>, userId: string, username: string, ip: string): AssetRow {
+    const serialNumber = submittedSerialNumber(data.serialNumber);
     const wiredMacs = submittedMacs(data.wiredMacs, 'wiredMacs');
     const wirelessMacs = submittedMacs(data.wirelessMacs, 'wirelessMacs');
     const bmcMacs = submittedBmcMacs(data);
@@ -220,9 +232,9 @@ export class AssetService {
     const owner = matched?.ownerUsername ?? (data.ownerUsername || '');
     this.db.transaction(() => {
       this.db.run(
-        `INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, assetCode, data.name || '', data.type || '其他', data.model || '', data.department || '', user, owner,
+        `INSERT INTO assets (id, asset_code, name, type, model, serial_number, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, assetCode, data.name || '', data.type || '其他', data.model || '', serialNumber, data.department || '', user, owner,
           data.purchaseDate || '', data.status || '在用', data.location || '', String(data.detailedLocation ?? '').trim(),
           data.remark || '', wiredMacs, wirelessMacs, bmcMacs[0] ?? '', JSON.stringify(bmcMacs), hostnames, now, now]
       );
@@ -236,6 +248,7 @@ export class AssetService {
   update(id: string, data: Record<string, unknown>, actor: TransferActor): AssetRow | null {
     const existing = this.db.get('SELECT * FROM assets WHERE id = ?', [id]) as Record<string, unknown> | undefined;
     if (!existing) return null;
+    const serialNumber = submittedSerialNumber(data.serialNumber, String(existing.serial_number ?? ''));
     const currentCode = String(existing.asset_code);
     const currentUser = String(existing.user ?? '');
     const currentOwner = String(existing.owner_username ?? '');
@@ -271,10 +284,10 @@ export class AssetService {
     const hostnames = stringifyArray(data.hostnames ?? existing.hostnames);
     this.db.transaction(() => {
       this.db.run(
-        `UPDATE assets SET asset_code = ?, name = ?, type = ?, model = ?, department = ?, "user" = ?, owner_username = ?,
+        `UPDATE assets SET asset_code = ?, name = ?, type = ?, model = ?, serial_number = ?, department = ?, "user" = ?, owner_username = ?,
          purchase_date = ?, status = ?, location = ?, detailed_location = ?, remark = ?, wired_macs = ?, wireless_macs = ?,
          bmc_mac = ?, bmc_macs = ?, hostnames = ?, updated_at = ? WHERE id = ?`,
-        [assetCode, String(data.name ?? existing.name), String(data.type ?? existing.type), String(data.model ?? existing.model),
+        [assetCode, String(data.name ?? existing.name), String(data.type ?? existing.type), String(data.model ?? existing.model), serialNumber,
           String(data.department ?? existing.department), user, owner, String(data.purchaseDate ?? existing.purchase_date),
           String(data.status ?? existing.status), String(data.location ?? existing.location),
           String(data.detailedLocation ?? existing.detailed_location).trim(), String(data.remark ?? existing.remark),
@@ -285,7 +298,7 @@ export class AssetService {
       const fields = {
         asset_code: '资产编号', name: '名称', type: '类型', model: '型号', department: '部门', user: '使用人',
         owner_username: '归属账号', purchase_date: '购入日期', status: '状态', location: '位置',
-        detailed_location: '详细位置',
+        detailed_location: '详细位置', serial_number: 'SN号',
         remark: '备注', wired_macs: '有线 MAC', wireless_macs: '无线 MAC', bmc_macs: 'BMC MAC', hostnames: '主机名',
       };
       const arrayFields = new Set(['wired_macs', 'wireless_macs', 'bmc_macs', 'hostnames']);
@@ -337,6 +350,7 @@ export class AssetService {
         if (!data.type) { fail++; errors.push(`第${i + 1}行：资产类型不能为空`); continue; }
         if (!data.status) { fail++; errors.push(`第${i + 1}行：资产状态不能为空`); continue; }
         try {
+          const serialNumber = submittedSerialNumber(data.serialNumber);
           const wiredMacs = submittedMacs(data.wiredMacs, 'wiredMacs');
           const wirelessMacs = submittedMacs(data.wirelessMacs, 'wirelessMacs');
           const bmcMacs = submittedBmcMacs(data);
@@ -365,9 +379,9 @@ export class AssetService {
             };
             ownerUsername = findUserBy('cn_name') || findUserBy('real_name') || findUserBy('username');
           }
-          this.db.run(`INSERT INTO assets (id, asset_code, name, type, model, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [id, assetCode, String(data.name), String(data.type), String(data.model || ''), String(data.department || ''),
+          this.db.run(`INSERT INTO assets (id, asset_code, name, type, model, serial_number, department, "user", owner_username, purchase_date, status, location, detailed_location, remark, wired_macs, wireless_macs, bmc_mac, bmc_macs, hostnames, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [id, assetCode, String(data.name), String(data.type), String(data.model || ''), serialNumber, String(data.department || ''),
               String(data.user || ''), ownerUsername, String(data.purchaseDate || ''), String(data.status),
               String(data.location || ''), String(data.detailedLocation ?? '').trim(), String(data.remark || ''),
               wiredMacs, wirelessMacs, bmcMacs[0] ?? '', JSON.stringify(bmcMacs), hostnames, now, now]);

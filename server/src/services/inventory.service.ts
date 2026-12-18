@@ -22,6 +22,13 @@ type InventoryScope = Record<keyof typeof inventoryFilters, string[]>;
 const filterKeys = Object.keys(inventoryFilters) as (keyof InventoryScope)[];
 type TaskWithRecords = Omit<InventoryTaskRow, 'scope_filters'> & { scope: InventoryScope; records: InventoryRecordRow[] };
 
+// 旧任务没有 SN 快照；新任务即使当时未填写，也保留创建时的原值。
+const inventorySerialNumber = "COALESCE(r.serial_number, a.serial_number, '') AS resolved_serial_number";
+
+function inventoryRecordData({ resolved_serial_number, ...row }: Record<string, unknown>) {
+  return toCamelCase({ ...row, serial_number: resolved_serial_number });
+}
+
 function taskData({ scope_filters, ...fields }: Record<string, unknown>) {
   const task = toCamelCase(fields);
   const scope: InventoryScope = {
@@ -50,7 +57,7 @@ export class InventoryService {
     const conditions: string[] = [];
     const params: string[] = [];
     if (keyword) {
-      const fields = ['a.asset_code', 'a.name', 'a."user"', 'a.detailed_location'];
+      const fields = ['a.asset_code', 'a.name', 'a."user"', 'a.detailed_location', 'a.serial_number'];
       conditions.push(`(${fields.map((field) =>
         `INSTR(LOWER(${field}), LOWER(?)) > 0`).join(' OR ')})`);
       params.push(...fields.map(() => keyword));
@@ -64,7 +71,7 @@ export class InventoryService {
     const limit = pagination ? 'LIMIT ? OFFSET ?' : '';
     const pageArgs = pagination ? [pagination.pageSize, (pagination.page - 1) * pagination.pageSize] : [];
     const items = this.db.all(`SELECT a.id AS asset_id, a.asset_code, a.name AS asset_name, a.type AS asset_type,
-       a.department, a.location, a.detailed_location, a."user" AS asset_user, COALESCE(i.status, '未盘点') AS status,
+       a.department, a.location, a.detailed_location, a.serial_number, a."user" AS asset_user, COALESCE(i.status, '未盘点') AS status,
        i.checked_at, i.checked_by ${from}
        ORDER BY a.asset_code COLLATE NOCASE, a.id ${limit}`, [...params, ...pageArgs]);
     const total = pagination ? Number(this.db.get(`SELECT COUNT(*) AS total ${from}`, params)?.total ?? 0) : items.length;
@@ -94,8 +101,9 @@ export class InventoryService {
   }
 
   private withRecords(task: Record<string, unknown>): TaskWithRecords {
-    const records = this.db.all('SELECT * FROM inventory_records WHERE task_id = ? ORDER BY created_at, rowid', [task.id]);
-    return { ...taskData(task), records: records.map(toCamelCase) } as TaskWithRecords;
+    const records = this.db.all(`SELECT r.*, ${inventorySerialNumber} FROM inventory_records r
+      LEFT JOIN assets a ON a.id = r.asset_id WHERE r.task_id = ? ORDER BY r.created_at, r.rowid`, [task.id]);
+    return { ...taskData(task), records: records.map(inventoryRecordData) } as TaskWithRecords;
   }
 
   listTasks(): TaskWithRecords[] {
@@ -110,7 +118,7 @@ export class InventoryService {
   getPrintableTask(id: string, includeAssetRemark: boolean) {
     const task = this.db.get('SELECT * FROM inventory_tasks WHERE id = ?', [id]);
     if (!task) return null;
-    const rows = this.db.all(`SELECT r.*,
+    const rows = this.db.all(`SELECT r.*, ${inventorySerialNumber},
       a.id AS current_id, a.asset_code AS current_asset_code, a.name AS current_name,
       a.type AS current_type, a.department AS current_department, a."user" AS current_user,
       a.location AS current_location, a.detailed_location AS current_detailed_location,
@@ -124,7 +132,7 @@ export class InventoryService {
       current_location, current_detailed_location, current_status, current_wired_macs, current_wireless_macs, current_hostnames,
       current_remark, ...record
     }) => ({
-      ...toCamelCase(record),
+      ...inventoryRecordData(record),
       asset: current_id ? {
         assetCode: current_asset_code,
         name: current_name,
@@ -160,7 +168,7 @@ export class InventoryService {
     const selectedFilters = filterKeys.filter((key) => scope[key].length > 0);
     const conditions = selectedFilters.map((key) => `TRIM(${inventoryFilters[key].column}) IN (SELECT value FROM json_each(?))`);
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const assets = this.db.all(`SELECT id, asset_code, name, department, type, location, detailed_location, "user" FROM assets ${where}
+    const assets = this.db.all(`SELECT id, asset_code, name, serial_number, department, type, location, detailed_location, "user" FROM assets ${where}
       ORDER BY department COLLATE NOCASE, type COLLATE NOCASE, location COLLATE NOCASE, asset_code`, selectedFilters.map((key) => JSON.stringify(scope[key])));
     if (!assets.length) return null;
 
@@ -172,9 +180,9 @@ export class InventoryService {
       this.db.run('INSERT INTO inventory_tasks (id, name, department, asset_type, location, scope_filters) VALUES (?, ?, ?, ?, ?, ?)',
         [taskId, params.name, department, assetType, location, JSON.stringify(scope)]);
       for (const asset of assets) {
-        this.db.run(`INSERT INTO inventory_records (id, task_id, asset_id, asset_code, asset_name, department, asset_type, location, detailed_location, asset_user)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [uuidv4(), taskId, asset.id, asset.asset_code, asset.name, asset.department, asset.type, asset.location, asset.detailed_location, asset.user]);
+        this.db.run(`INSERT INTO inventory_records (id, task_id, asset_id, asset_code, asset_name, serial_number, department, asset_type, location, detailed_location, asset_user)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [uuidv4(), taskId, asset.id, asset.asset_code, asset.name, asset.serial_number, asset.department, asset.type, asset.location, asset.detailed_location, asset.user]);
       }
       this.auditLogService.create({ userId: params.userId, username: params.username, action: '创建盘点任务', resource: 'inventory',
         detail: `${params.name}（${taskId}）：部门 ${department}；类型 ${assetType || '全部'}；位置 ${location || '全部'}；详细位置 ${scope.detailedLocation.join('、') || '全部'}；共 ${assets.length} 台`, ip: params.ip });
@@ -196,8 +204,9 @@ export class InventoryService {
       }
       this.auditLogService.create({ userId: params.userId, username: params.username, action: '更新盘点记录', resource: 'inventory', detail: `${existing.asset_name}（${existing.asset_code}）${detail}`, ip: params.ip });
     });
-    const updated = this.db.get('SELECT * FROM inventory_records WHERE id = ?', [params.recordId]);
-    return toCamelCase(updated!) as InventoryRecordRow;
+    const updated = this.db.get(`SELECT r.*, ${inventorySerialNumber} FROM inventory_records r
+      LEFT JOIN assets a ON a.id = r.asset_id WHERE r.id = ?`, [params.recordId]);
+    return inventoryRecordData(updated!) as InventoryRecordRow;
   }
 
   deleteTask(id: string, userId: string, username: string, ip: string): boolean {

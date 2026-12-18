@@ -31,7 +31,7 @@ const SYSTEM_PROMPT = `你是企业设备资产管理系统的智能助手。通
 
 可用工具：
 1. get_asset_statistics — 资产整体统计：总数、按状态/部门/类型的数量分布、未填写使用人的设备数
-2. search_assets — 搜索资产的各项字段，包括编号、名称、类型、型号、部门、使用人、归属账号、购入日期、状态、位置、详细位置、有线 MAC、无线 MAC、BMC MAC、主机名、备注和创建/更新时间
+2. search_assets — 搜索资产的各项字段，包括编号、名称、类型、型号、SN号、部门、使用人、归属账号、购入日期、状态、位置、详细位置、有线 MAC、无线 MAC、BMC MAC、主机名、备注和创建/更新时间
 
 规则：
 - 涉及具体资产、某个人的设备、数量统计时，必须先调用工具查询真实数据，禁止凭空编造
@@ -50,6 +50,7 @@ const ASSET_FIELDS: Record<string, AssetSearchField> = {
   name: { label: '名称', column: 'name' },
   type: { label: '类型', column: 'type', kind: 'exact' },
   model: { label: '型号', column: 'model' },
+  serialNumber: { label: 'SN号', column: 'serial_number', kind: 'exact' },
   department: { label: '部门', column: 'department', kind: 'exact' },
   user: { label: '使用人', column: 'TRIM("user")', kind: 'exact' },
   ownerUsername: { label: '归属账号', column: 'owner_username' },
