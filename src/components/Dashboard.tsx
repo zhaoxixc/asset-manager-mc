@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Box,
   Card,
@@ -51,8 +51,6 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
-  ResponsiveContainer,
 } from 'recharts';
 import api from '../services/api';
 import useAuthStore from '../store/useAuthStore';
@@ -64,8 +62,15 @@ const RANKING_FETCH_LIMIT = 1000;
 const RANKING_PAGE_SIZE = 20;
 /** 状态卡片折叠阈值：超过该数量时默认折叠 */
 const STATUS_COLLAPSE_COUNT = 8;
+const DEPARTMENT_Y_AXIS_WIDTH = 60;
+const DEPARTMENT_CHART_MARGIN = { top: 5, right: 8, bottom: 5, left: 8 };
+const MIN_DEPARTMENT_BAND_WIDTH = 32;
 
 const PIE_COLORS = ['#1a73e8', '#ff6d00', '#34a853', '#9334e6', '#ea4335', '#00bcd4', '#795548', '#607d8b'];
+const DEPARTMENT_BAR_COLOR = '#1a73e8';
+const distributionLegendSx = {
+  display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 2, rowGap: 0.75, m: 0, p: 0, listStyle: 'none',
+} as const;
 
 /** 常用状态的图标映射（未匹配到的状态使用通用图标） */
 const STATUS_ICON_MAP: Record<string, React.ReactNode> = {
@@ -81,6 +86,201 @@ interface DashboardProps {
   globalSearch: string;
   /** 点击排行/统计卡片时跳转资产列表（field: user=使用人, department=部门, status=状态, all=全部） */
   onNavigateToAssets?: (field: 'user' | 'department' | 'status' | 'all', value: string) => void;
+}
+
+function useChartWidth() {
+  const chartRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    setWidth(chart.clientWidth);
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
+    observer.observe(chart);
+    return () => observer.disconnect();
+  }, []);
+  return { chartRef, width };
+}
+
+function DistributionLegendItem({ color, children }: { color: string; children: React.ReactNode }) {
+  return (
+    <Box component="li" sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, minWidth: 0, maxWidth: '100%' }}>
+      <Box aria-hidden="true" sx={{ width: 10, height: 10, flexShrink: 0, bgcolor: color }} />
+      <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+        {children}
+      </Typography>
+    </Box>
+  );
+}
+
+function AssetTypeDistributionChart({ types }: { types: DashboardStats['typeDistribution'] }) {
+  const { chartRef, width } = useChartWidth();
+  const radius = Math.min(110, Math.floor(width * 0.24));
+  const height = radius * 2 + 56;
+  const centerX = width / 2;
+  const centerY = height / 2;
+  const total = types.reduce((sum, { value }) => sum + value, 0);
+  let previousAngle = 0;
+  const labels = new Map<number, React.ReactNode>();
+  const occupied: { x: number; y: number; width: number }[] = [];
+
+  if (width >= 320 && total > 0) {
+    types.forEach(({ name, value }, index) => {
+      const share = value / total;
+      const angle = -(previousAngle + share / 2) * 2 * Math.PI;
+      previousAngle += share;
+      if (share < 0.05) return;
+
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      const endX = centerX + (radius + 12) * dx;
+      const endY = centerY + (radius + 12) * dy;
+      const right = dx >= 0;
+      const textX = endX + (right ? 4 : -4);
+      const text = `${name} ${(share * 100).toFixed(0)}%`;
+      const textWidth = Array.from(text).length * 12;
+      const left = right ? textX : textX - textWidth;
+      if (left < 4 || left + textWidth > width - 4 || occupied.some((label) =>
+        Math.abs(label.y - endY) < 16 && left < label.x + label.width + 4 && left + textWidth + 4 > label.x)) return;
+
+      occupied.push({ x: left, y: endY, width: textWidth });
+      labels.set(index, (
+        <g pointerEvents="none">
+          <line x1={centerX + radius * dx} y1={centerY + radius * dy} x2={endX} y2={endY} stroke="#999" />
+          <text x={textX} y={endY} textAnchor={right ? 'start' : 'end'} dominantBaseline="central" fontSize={12} fill="#555">
+            {text}
+          </text>
+        </g>
+      ));
+    });
+  }
+
+  return (
+    <Box ref={chartRef} role="group" aria-label="资产类型分布" sx={{
+      mt: 'auto',
+      // Recharts 的扇形和父级 SVG 可聚焦，用真实路径的描边代替矩形焦点框。
+      '& .recharts-pie:focus, & .recharts-pie-sector:focus-within, & .recharts-sector:focus': { outline: 'none' },
+      '& .recharts-pie:focus-visible .recharts-sector, & .recharts-pie-sector:focus-within .recharts-sector, & .recharts-pie-sector:hover .recharts-sector': {
+        stroke: (theme) => theme.palette.text.primary, strokeWidth: 2.5, strokeLinejoin: 'round', vectorEffect: 'non-scaling-stroke',
+      },
+    }}>
+      {radius > 0 && (
+        <PieChart width={width} height={height} margin={{ top: 0, right: 0, bottom: 0, left: 0 }}>
+          <Pie
+            data={types}
+            cx={centerX}
+            cy={centerY}
+            outerRadius={radius}
+            innerRadius={Math.round(radius * 0.45)}
+            dataKey="value"
+            label={({ index }: { index: number }) => labels.get(index) ?? <></>}
+            labelLine={false}
+            stroke="none"
+            isAnimationActive={false}
+          >
+            {types.map(({ name }, index) => (
+              <Cell key={name} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+            ))}
+          </Pie>
+          <Tooltip
+            formatter={(value) => `${value} 件`}
+            isAnimationActive={false}
+            position={width < 360 ? { x: 8, y: 8 } : undefined}
+            contentStyle={{ maxWidth: Math.max(0, width - 16), boxSizing: 'border-box', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+          />
+        </PieChart>
+      )}
+      <Box component="ul" aria-label="资产类型图例" sx={distributionLegendSx}>
+        {types.map(({ name, value }, index) => (
+          <DistributionLegendItem key={name} color={PIE_COLORS[index % PIE_COLORS.length]}>
+            {name}（{value}）
+          </DistributionLegendItem>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+function DepartmentDistributionChart({
+  departments,
+  onNavigateToAssets,
+}: {
+  departments: DashboardStats['departmentDistribution'];
+  onNavigateToAssets: DashboardProps['onNavigateToAssets'];
+}) {
+  const { chartRef, width } = useChartWidth();
+
+  const plotWidth = width - DEPARTMENT_Y_AXIS_WIDTH - DEPARTMENT_CHART_MARGIN.left - DEPARTMENT_CHART_MARGIN.right;
+  const maxPerRow = Math.max(1, Math.floor(plotWidth / MIN_DEPARTMENT_BAND_WIDTH));
+  const perRow = Math.ceil(departments.length / Math.ceil(departments.length / maxPerRow));
+  const rowCount = Math.ceil(departments.length / perRow);
+  const bandWidth = plotWidth / perRow;
+  const fontSize = Math.max(10, Math.min(12, Math.floor(bandWidth / 4)));
+  const charactersPerLine = Math.max(1, Math.floor((bandWidth - 6) / (fontSize + 1)));
+  const lineHeight = fontSize + 3;
+  // 分行后仍使用统一的数量刻度，柱高可以直接比较。
+  const maxCount = departments.reduce((max, { count }) => Math.max(max, count), 1);
+
+  return (
+    <Box ref={chartRef} role="region" aria-label="部门资产分布图" sx={{ mt: 'auto', minWidth: 0 }}>
+      {plotWidth > 0 && Array.from({ length: rowCount }, (_, row) => {
+        const items = departments.slice(row * perRow, (row + 1) * perRow);
+        const labels = new Map(items.map(({ name }) => {
+          const characters = Array.from(name);
+          const lines = Array.from({ length: Math.ceil(characters.length / charactersPerLine) }, (_, line) =>
+            characters.slice(line * charactersPerLine, (line + 1) * charactersPerLine).join(''));
+          return [name, lines] as const;
+        }));
+        const labelHeight = Math.max(1, ...Array.from(labels.values(), (lines) => lines.length)) * lineHeight + 12;
+
+        return (
+          <BarChart
+            key={row}
+            data={items}
+            width={width}
+            height={(rowCount === 1 ? 210 : 150) + labelHeight}
+            margin={DEPARTMENT_CHART_MARGIN}
+          >
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis
+              dataKey="name"
+              interval={0}
+              height={labelHeight}
+              tick={({ x, y, payload }: { x: number; y: number; payload: { value: string } }) => (
+                <text x={x} y={y} textAnchor="middle" fill="#666" fontSize={fontSize} className="department-axis-label">
+                  {labels.get(payload.value)?.map((line, index) => (
+                    <tspan key={index} x={x} dy={index === 0 ? fontSize : lineHeight}>{line}</tspan>
+                  ))}
+                </text>
+              )}
+            />
+            <YAxis width={DEPARTMENT_Y_AXIS_WIDTH} allowDecimals={false} domain={[0, maxCount]} fontSize={12} />
+            <Tooltip
+              isAnimationActive={false}
+              position={width < 480 ? { x: DEPARTMENT_Y_AXIS_WIDTH + DEPARTMENT_CHART_MARGIN.left, y: 5 } : undefined}
+              contentStyle={{ maxWidth: plotWidth, boxSizing: 'border-box', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+            />
+            <Bar
+              dataKey="count"
+              name="资产数量"
+              fill={DEPARTMENT_BAR_COLOR}
+              radius={[4, 4, 0, 0]}
+              maxBarSize={Math.min(52, Math.floor(bandWidth * 0.75))}
+              isAnimationActive={false}
+              cursor="pointer"
+              onClick={(data: { payload?: { name?: string } }) => {
+                const dept = data?.payload?.name;
+                if (dept && dept !== '未分配') onNavigateToAssets?.('department', dept);
+              }}
+            />
+          </BarChart>
+        );
+      })}
+      <Box component="ul" aria-label="部门资产图例" sx={distributionLegendSx}>
+        <DistributionLegendItem color={DEPARTMENT_BAR_COLOR}>资产数量</DistributionLegendItem>
+      </Box>
+    </Box>
+  );
 }
 
 /** 使用人设备排行项（仅关联资产"使用人"字段） */
@@ -288,29 +488,6 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
     }
   };
 
-  const renderPieLabel = ({ name, percent }: { name: string; percent: number }) => {
-    if (percent < 0.05) return null;
-    return `${name} ${(percent * 100).toFixed(0)}%`;
-  };
-
-  const renderLabelLine = (props: Record<string, unknown>) => {
-    const percent = props.percent as number;
-    if (percent < 0.05) return <line />;
-    const { points } = props as { points: Array<{ x: number; y: number }> };
-    if (!points || points.length < 2) return <line />;
-    const [start, end] = points;
-    return (
-      <line
-        x1={start.x}
-        y1={start.y}
-        x2={end.x}
-        y2={end.y}
-        stroke="#999"
-        strokeWidth={1}
-      />
-    );
-  };
-
   return (
     <Box>
       <Grid container spacing={2.5} sx={{ mb: 3 }}>
@@ -365,44 +542,14 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
       </Grid>
 
       <Grid container spacing={2.5} sx={{ mb: 3 }}>
-        <Grid item xs={12} md={5}>
-          <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, height: '100%' }}>
-            <CardContent>
+        <Grid item xs={12} md={5} sx={{ minWidth: 0 }}>
+          <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, height: '100%', display: 'flex' }}>
+            <CardContent sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
                 资产类型分布
               </Typography>
               {stats.typeDistribution.length > 0 ? (
-                <Box role="group" aria-label="资产类型分布" sx={{
-                  height: 280,
-                  // Recharts 的扇形和父级 SVG 可聚焦，用真实路径的描边代替浏览器的矩形焦点框。
-                  '& .recharts-pie:focus, & .recharts-pie-sector:focus-within, & .recharts-sector:focus': { outline: 'none' },
-                  '& .recharts-pie:focus-visible .recharts-sector, & .recharts-pie-sector:focus-within .recharts-sector, & .recharts-pie-sector:hover .recharts-sector': {
-                    stroke: (theme) => theme.palette.text.primary, strokeWidth: 2.5, strokeLinejoin: 'round', vectorEffect: 'non-scaling-stroke',
-                  },
-                }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={stats.typeDistribution}
-                        cx="50%"
-                        cy="50%"
-                        outerRadius={90}
-                        innerRadius={40}
-                        dataKey="value"
-                        label={renderPieLabel}
-                        labelLine={renderLabelLine}
-                        minAngle={5}
-                        isAnimationActive={false}
-                      >
-                        {stats.typeDistribution.map((_, index) => (
-                          <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip />
-                      <Legend />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </Box>
+                <AssetTypeDistributionChart types={stats.typeDistribution} />
               ) : (
                 <Box sx={{ height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <Typography color="text.secondary">暂无数据</Typography>
@@ -412,10 +559,10 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
           </Card>
         </Grid>
 
-        <Grid item xs={12} md={7}>
-          <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, height: '100%' }}>
-            <CardContent>
-            <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', mb: 2, gap: 1 }}>
+        <Grid item xs={12} md={7} sx={{ minWidth: 0 }}>
+          <Card elevation={0} sx={{ border: '1px solid #e8eaed', borderRadius: 2, height: '100%', display: 'flex' }}>
+            <CardContent sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', mb: 2, gap: 1 }}>
               <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                 部门资产分布
               </Typography>
@@ -424,26 +571,7 @@ const Dashboard: React.FC<DashboardProps> = ({ globalSearch, onNavigateToAssets 
               </Typography>
             </Box>
               {stats.departmentDistribution.length > 0 ? (
-                <ResponsiveContainer width="100%" height={280}>
-                  <BarChart data={stats.departmentDistribution}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="name" fontSize={12} />
-                    <YAxis allowDecimals={false} fontSize={12} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar
-                      dataKey="count"
-                      name="资产数量"
-                      fill="#1a73e8"
-                      radius={[4, 4, 0, 0]}
-                      cursor="pointer"
-                      onClick={(data: { payload?: { name?: string } }) => {
-                        const dept = data?.payload?.name;
-                        if (dept && dept !== '未分配') onNavigateToAssets?.('department', dept);
-                      }}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
+                <DepartmentDistributionChart departments={stats.departmentDistribution} onNavigateToAssets={onNavigateToAssets} />
               ) : (
                 <Box sx={{ height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <Typography color="text.secondary">暂无数据</Typography>

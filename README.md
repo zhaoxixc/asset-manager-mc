@@ -1,6 +1,6 @@
 # 企业设备资产管理系统
 
-> 当前版本：**v6.09** · GitHub 分支：`6.09_ai` · 容器镜像：`asset-manager:6.09_ai`
+> 当前版本：**6.10_ai** · GitHub 分支：`main` · 容器镜像：`asset-manager:6.10_ai`
 
 基于 React、Express 和 SQLite 的企业设备管理系统，支持资产登记、使用人关联、二维码、转交审批、盘点、邮件通知和 LDAP 域账号登录。
 
@@ -18,7 +18,7 @@
 | 转交邮件 | 转交完成后，原使用人和新使用人都收到站内通知，系统也向双方已配置的邮箱发送邮件。邮件包含转交信息和资产链接。超级管理员可在「转交审批与记录」的「操作」列查看每位收件人的发送结果和失败原因，并重试失败邮件。 |
 | 盘点任务 | 按部门、资产类型、位置和详细位置多选创建任务。同一栏命中任一项，不同栏同时满足。任务清单显示详细位置，支持打印和导出 Word／PDF／Excel（`.xlsx`）／CSV，可逐列选择填写系统值、留空或省略。 |
 | 长期盘点清单 | 自动纳入当前全部在册资产，显示详细位置，保留每台资产最新一次扫码盘点结果和时间。支持按资产编号、名称、使用人或详细位置搜索，并按盘点状态筛选；可将当前筛选结果导出为 Excel 或 CSV，导出范围不限于当前页。 |
-| 统计看板 | 资产状态、类型和部门统计，近期变动，使用人设备数量排行，以及账号关联和邮件提醒。资产类型饼图在悬停或选中时沿对应扇形描边。 |
+| 统计看板 | 资产状态、类型和部门统计，近期变动，使用人设备数量排行，以及账号关联和邮件提醒。资产类型饼图随容器调整大小，按真实占比绘制扇形，空间充足时显示外侧标签，完整类型和数量可在图例中查看；悬停或选中时沿对应扇形描边。部门分布柱状图自动调整柱宽和字号，长名称可换行，较多部门分行展示。两图并排时底部图例对齐。 |
 | 用户管理 | 中文姓名、用户名、真实姓名和邮箱搜索，点击表头排序，预览并关联未绑定的资产，支持角色管理、密码重置和 LDAP 同步。 |
 | AI 助手 | 管理员可用对话查询资产统计和资产的各项业务字段，包括型号、归属账号、购入日期、位置、详细位置、有线／无线／BMC MAC、主机名、备注及创建／更新时间。可按完整有线、无线或 BMC MAC 精确找设备，支持冒号、短横线、无分隔符、点分和空格分组。回复边生成边显示，支持停止生成、继续追问，以及 Markdown 加粗、列表、表格和代码显示。 |
 | 系统管理 | 部门、资产类型、位置、状态及编号前缀设置，SMTP、审计日志、数据库备份与恢复。 |
@@ -66,14 +66,14 @@ npm run dev
 在对应版本源码目录构建：
 
 ```bash
-docker build -t asset-manager:6.09_ai .
+docker build -t asset-manager:6.10_ai .
 ```
 
 也可从阿里云镜像仓库拉取发布镜像，再加上启动脚本使用的本地标签：
 
 ```bash
-image=registry.cn-hangzhou.aliyuncs.com/wuxidocker/asset-manager:6.09_ai
-docker pull "$image" && docker tag "$image" asset-manager:6.09_ai
+image=registry.cn-hangzhou.aliyuncs.com/wuxidocker/asset-manager:6.10_ai
+docker pull "$image" && docker tag "$image" asset-manager:6.10_ai
 ```
 
 GitHub 提交和阿里云镜像分别发布。需要部署指定版本时，请核对镜像 ID；仓库尚未发布该版本时，使用对应源码构建或导入已验证的离线镜像。
@@ -82,15 +82,15 @@ GitHub 提交和阿里云镜像分别发布。需要部署指定版本时，请�
 
 ```bash
 set -o pipefail
-image_file=asset-manager_6.09_ai_linux-amd64.tar.gz
-docker save asset-manager:6.09_ai | gzip -c > "$image_file"
+image_file=asset-manager_6.10_ai_linux-amd64.tar.gz
+docker save asset-manager:6.10_ai | gzip -c > "$image_file"
 sha256sum "$image_file" > "$image_file.sha256"
 ```
 
 将两个文件传到目标服务器后，在同一目录校验和导入。文件名中的 `linux-amd64` 适用于 x86-64 构建；部署前请确认镜像与目标服务器架构一致。
 
 ```bash
-image_file=asset-manager_6.09_ai_linux-amd64.tar.gz
+image_file=asset-manager_6.10_ai_linux-amd64.tar.gz
 sha256sum -c "$image_file.sha256" && docker load -i "$image_file"
 # 如果生产环境使用 Podman，将 docker 换成 podman。
 ```
@@ -99,17 +99,17 @@ sha256sum -c "$image_file.sha256" && docker load -i "$image_file"
 
 升级已有实例时，沿用原来的环境文件和数据目录。先停止旧容器并备份数据目录，再启动新版，避免两个实例同时占用端口或写入同一个数据库。新安装可参考 `server/.env.example` 准备环境文件，并创建 `/opt/asset-manager/data`。
 
-使用 [`start_v6.09_ai.sh`](start_v6.09_ai.sh) 启动本地镜像。默认使用 Docker；生产使用 Podman 时，指定容器工具和生产环境文件：
+使用 [`start_v6.10_ai.sh`](start_v6.10_ai.sh) 启动本地镜像。默认使用 Docker；生产使用 Podman 时，指定容器工具和生产环境文件：
 
 ```bash
-./start_v6.09_ai.sh
+./start_v6.10_ai.sh
 # Podman 示例：将 ENV_FILE 换成生产原有 .env 路径
-CONTAINER_ENGINE=podman ENV_FILE=/opt/asset-manager/.env ./start_v6.09_ai.sh
+CONTAINER_ENGINE=podman ENV_FILE=/opt/asset-manager/.env ./start_v6.10_ai.sh
 ```
 
-脚本默认使用容器名 `asset-manager-v6.09_ai`、外部端口 `8092`、数据目录 `/opt/asset-manager/data`、环境文件 `/opt/asset-manager/.env`。可分别通过 `CONTAINER_NAME`、`PORT`、`DATA_DIR` 和 `ENV_FILE` 覆盖。
+脚本默认使用容器名 `asset-manager-v6.10_ai`、外部端口 `8092`、数据目录 `/opt/asset-manager/data`、环境文件 `/opt/asset-manager/.env`。可分别通过 `CONTAINER_NAME`、`PORT`、`DATA_DIR` 和 `ENV_FILE` 覆盖。
 
-发布时用版本对应的容器名和正式镜像标签创建容器。对于本版本，默认使用 `asset-manager-v6.09_ai` 和 `asset-manager:6.09_ai`。给镜像补打标签不会改变现有容器显示的镜像标签；核对运行版本时，应以容器实际使用的镜像 ID 为准。
+发布时用版本对应的容器名和正式镜像标签创建容器。对于本版本，默认使用 `asset-manager-v6.10_ai` 和 `asset-manager:6.10_ai`。给镜像补打标签不会改变现有容器显示的镜像标签；核对运行版本时，应以容器实际使用的镜像 ID 为准。
 
 访问 `https://<服务器域名或 IP>:8092`。容器默认启用 HTTPS，首次启动可生成自签证书，证书和数据库都保存在挂载的数据目录。生产环境可沿用现有的受信任 HTTPS 配置。
 
