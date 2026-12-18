@@ -222,6 +222,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
           alignItems: 'center',
           gap: 1.5,
           minHeight: 64,
+          flexShrink: 0,
         }}
       >
         {companyLogo ? (
@@ -249,7 +250,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
       </Box>
       <Divider />
       {/* 导航列表 */}
-      <List sx={{ flex: 1, pt: 1 }}>
+      <List sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pt: 1 }}>
         {visibleNavItems.map((item) => (
           <ListItem key={item.key} disablePadding sx={{ px: 1, mb: 0.5 }}>
             <ListItemButton
@@ -276,11 +277,19 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
           </ListItem>
         ))}
       </List>
-      <Divider />
-      {/* 当前用户信息 */}
-      {currentUser && (
-        <Box sx={{ p: 2 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+      <Box component="footer" aria-label="侧栏底部信息" sx={{
+        flexShrink: 0,
+        borderTop: 1,
+        borderColor: 'divider',
+        px: 2,
+        pt: 1.5,
+        pb: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1,
+      }}>
+        {currentUser && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Avatar sx={{ width: 28, height: 28, bgcolor: 'primary.main', fontSize: '0.75rem' }}>
               {currentUser.realName[0]}
             </Avatar>
@@ -293,12 +302,17 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
               </Typography>
             </Box>
           </Box>
+        )}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+          <Typography variant="caption" sx={{
+            bgcolor: 'action.hover', borderRadius: 1, px: 0.75, flexShrink: 0, fontWeight: 700, color: 'text.secondary',
+          }}>
+            {APP_VERSION}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" noWrap title={companyName || '企业版'}>
+            {companyName || '企业版'}
+          </Typography>
         </Box>
-      )}
-      <Box sx={{ px: 2, pb: 2, textAlign: 'center' }}>
-        <Typography variant="caption" sx={{ fontWeight: 600, fontSize: '0.76rem', color: 'text.secondary', letterSpacing: 0.15 }}>
-          {APP_VERSION} · {companyName || '企业版'}
-        </Typography>
       </Box>
     </Box>
   );
@@ -350,6 +364,7 @@ const Layout: React.FC<LayoutProps> = ({ currentPage, onPageChange, linkedAssetP
           <Toolbar>
             <IconButton
               edge="start"
+              aria-label="打开导航菜单"
               sx={{ mr: 2, display: { md: 'none' } }}
               onClick={() => setMobileOpen(true)}
             >
